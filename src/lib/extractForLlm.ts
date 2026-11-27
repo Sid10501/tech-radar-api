@@ -139,6 +139,10 @@ export function buildResearchUserMessage(extract: ExtractResult): string {
   if (visualText) {
     parts.push("", "On-screen text / OCR:", visualText);
   }
+  if (extract.extraction_warnings?.length) {
+    parts.push("", "Capture limitations:",
+      wrapAsUntrusted(extract.extraction_warnings.join("\n"), { label: "extraction warnings", maxChars: 4_000 }));
+  }
   if (frameObservations) {
     parts.push("", "Frame observations (OCR excerpts; source timestamps, not verified claims):",
       wrapAsUntrusted(frameObservations, { label: "timestamped video frame OCR", maxChars: 5_000 }));

@@ -28,6 +28,15 @@ const baseExtract: ExtractResult = {
 };
 
 describe("extractForLlm", () => {
+  it("passes capture limitations to research so preview OCR is not presented as video evidence", () => {
+    const msg = buildResearchUserMessage({
+      ...baseExtract,
+      extraction_warnings: ["Visual evidence is limited to preview images; video frames were not captured."],
+    });
+    expect(msg).toContain("Capture limitations:");
+    expect(msg).toContain("video frames were not captured");
+    expect(msg).toContain("UNTRUSTED");
+  });
   it("uses pre-wrapped caption_for_llm when present", () => {
     const extract = {
       ...baseExtract,

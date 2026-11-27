@@ -193,6 +193,26 @@ railway up
 
 Set all env vars under **Variables** in the Railway dashboard. `Dockerfile` and `railway.json` are preconfigured.
 
+YouTube extraction uses the container's Node runtime and the EJS helper bundled by
+`yt-dlp[default]==2026.11.23`. The Python downloader and CLI metadata/subtitle
+fallbacks explicitly enable Node when it is on `PATH`. Local bootstrap checks for
+the matching yt-dlp version and helper package before reusing installed dependencies.
+See [yt-dlp's runtime documentation](https://github.com/yt-dlp/yt-dlp/wiki/EJS).
+
+OCR samples remain bounded by `OCR_MAX_FRAMES` and cover the video's duration.
+For clips up to 120 seconds, a low-resolution scene scan adjusts only samples
+within 0.2 seconds of a detected transition, choosing the center of the preceding
+scene within that sample's original time segment. Other anchors stay uniform. It uses at most
+five seconds or one quarter of `OCR_FFMPEG_TIMEOUT_SEC`, whichever is smaller;
+scan failure falls back to uniform sampling. Longer clips retain uniform seeks.
+Recorded timestamps always come from decoded frames. This improves the measured
+Cicada case; it does not guarantee recovery of every brief name or visual.
+
+Preview-image OCR is explicitly labeled when no video was acquired. These
+limitations are passed to research and retained in the finding's extraction
+warnings, which the dashboard displays. An `ok` extraction status means useful
+evidence was recovered, not necessarily a complete video.
+
 Key variables to set (see `.env.example` for full list):
 
 | Variable | Required | Purpose |
