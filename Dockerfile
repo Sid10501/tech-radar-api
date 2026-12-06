@@ -9,10 +9,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
-# Keep application packages isolated from Debian's older packaging tools.
-RUN python3 -m venv /opt/venv
+# Bootstrap and upgrade in one layer so old distributions never enter the image.
 ENV PATH="/opt/venv/bin:${PATH}"
-RUN python3 -m pip install --no-cache-dir --upgrade \
+RUN /usr/bin/python3 -m venv /opt/venv \
+    && /opt/venv/bin/python3 -m pip install --no-cache-dir --upgrade \
     "pip==26.3" "setuptools==84.2.1"
 
 RUN python3 -m pip install --no-cache-dir \
