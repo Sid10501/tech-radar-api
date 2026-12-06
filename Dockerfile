@@ -2,7 +2,7 @@ FROM node:24-slim
 
 # Install runtime dependencies for the Python extractor
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3 python3-pip python3-venv \
+    python3 python3-venv \
     ffmpeg \
     tesseract-ocr \
     git \
