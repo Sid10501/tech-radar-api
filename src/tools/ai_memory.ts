@@ -65,7 +65,7 @@ const ProjectManifestSchema = z.object({
     const timestamp = Date.parse(`${day}T00:00:00Z`);
     return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === day && timestamp <= Date.now();
   }, 'Inspection date must be a real calendar date, not in the future'),
-  sources: z.array(z.string().max(200)).max(12), stack: z.record(z.string().max(100)), notes: z.array(z.string().max(400)).max(12),
+  sources: z.array(z.string().max(200)).max(12), stack: z.record(z.string(), z.string().max(100)), notes: z.array(z.string().max(400)).max(12),
 }).strict();
 const MANIFEST_FILES = ['portfolio.json', 'tech-radar-api.json', 'stockbot.json'];
 type ProjectSnapshot = z.infer<typeof ProjectManifestSchema> & { snapshot_age_days: number };

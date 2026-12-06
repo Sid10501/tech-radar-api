@@ -21,7 +21,7 @@ export const StockBotCompletionEventSchema = z.object({
     z.object({
       code: z.string().max(200).nullable().optional(),
       message: z.string().max(2_000).nullable().optional(),
-      providers: z.union([z.array(z.string().max(200)).max(50), z.record(z.unknown())]).nullable().optional(),
+      providers: z.union([z.array(z.string().max(200)).max(50), z.record(z.string(), z.unknown())]).nullable().optional(),
     }).passthrough(),
   ]).nullable().optional(),
 }).strict();
