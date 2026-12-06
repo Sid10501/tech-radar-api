@@ -187,11 +187,19 @@ npm run dev
 
 ```bash
 railway login
-railway init
+railway link
+npm ci
+npm run check:infra
+railway config plan
+railway config apply
 railway up
 ```
 
-Set all env vars under **Variables** in the Railway dashboard. `Dockerfile` and `railway.json` are preconfigured.
+Set all env vars under **Variables** in the Railway dashboard. `Dockerfile` and `.railway/railway.ts` are preconfigured for the existing production service. Use Railway CLI 5.77.2 or newer. The named IaC partial preserves the existing 5 GB data volume at `/data` and leaves environment variables managed in the dashboard. Review every plan before applying; it must not detach or delete the volume. For a new Railway project, adapt the service, volume, and region declarations first.
+
+Infrastructure changes require `railway config apply` before `railway up`; uploading source alone does not apply the TypeScript configuration. The legacy `railway.json` configuration has been retired. The published `railway` 3.20.3 SDK is missing the CLI's `variables.managed` type, so the declaration contains a targeted, documented type exception checked by CI.
+
+For legacy environments with a stored Config File path, run `railway config migrate cutover --service tech-radar-api` before deploying the deletion of `railway.json`. No cutover is needed when `railway config migrate status` confirms that no service reads Config as Code, as verified for production during this migration.
 
 YouTube extraction uses the container's Node runtime and the EJS helper bundled by
 `yt-dlp[default]==2026.11.23`. The Python downloader and CLI metadata/subtitle

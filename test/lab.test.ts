@@ -9,6 +9,16 @@ afterEach(() => { vi.restoreAllMocks(); dirs.splice(0).forEach(dir => fs.rmSync(
 const evidence = { id: "github:example", source: "github" as const, url: "https://github.com/a/b/issues/1", title: "Late frames missing", body: "A private raw source body", comments: [], retrievedAt: "2026-09-12T00:00:00.000Z", status: "ok" as const, warnings: [] };
 const input = { title: "Cover the full video", problem: "Late visual facts are missed", workarounds: [], disagreements: [], existingSolutions: [], projectSlug: "tech-radar", findingIds: [], evidenceIds: [evidence.id], experiment: { question: "Do late frames survive?", successCriteria: "Recover the final labeled frame", status: "planned", result: null, evidenceUrls: [] }, visibility: "private" };
 describe("Community Lab records", () => {
+  it.each(["workarounds", "findingIds", "evidenceIds"])("bounds validation work for oversized %s collections", (field) => {
+    const result = BriefInputSchema.safeParse({ ...input, [field]: Array(1000).fill(null) });
+    expect(result.success).toBe(false);
+    if (result.success) throw new Error("Oversized collection accepted");
+    expect(result.error.issues).toHaveLength(1);
+    expect(result.error.issues[0].path).toEqual([field]);
+    expect(result.error.issues[0].code).toBe("too_big");
+    expect(BriefInputSchema.safeParse({ ...input, workarounds: ["Use manual capture"] }).success).toBe(true);
+    expect(BriefInputSchema.safeParse({ ...input, [field]: [null] }).success).toBe(false);
+  });
   it("migrates an old disk state and keeps owner reviews out of the public projection", () => {
     const { db, dir } = store();
     fs.writeFileSync(path.join(dir, "community-lab.json"), JSON.stringify({ schemaVersion: 1, evidence: [], briefs: [] }));

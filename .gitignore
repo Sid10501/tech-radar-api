@@ -13,6 +13,7 @@ MEMORY.md
 CLAUDE.md
 AGENTS.md
 __pycache__/
+.railway/.cac-migration.json
 
 .env.*
 !.env.example
