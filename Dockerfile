@@ -9,7 +9,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
-RUN python3 -m pip install --no-cache-dir --break-system-packages \
+# Keep application packages isolated from Debian's older packaging tools.
+RUN python3 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
+RUN python3 -m pip install --no-cache-dir --upgrade \
+    "pip==26.3" "setuptools==84.2.1"
+
+RUN python3 -m pip install --no-cache-dir \
     "yt-dlp[default]==2026.11.23" \
     "youtube-transcript-api>=1.2.4" \
     "pypdf>=5.0.0" \
