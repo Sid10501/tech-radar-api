@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 RUN python3 -m pip install --no-cache-dir --break-system-packages \
-    "yt-dlp>=2025.1.1" \
+    "yt-dlp[default]==2026.11.23" \
     "youtube-transcript-api>=1.2.4" \
     "pypdf>=5.0.0" \
     "faster-whisper>=1.0" \

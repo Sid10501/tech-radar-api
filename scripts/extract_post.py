@@ -441,12 +441,15 @@ def run_ytdlp(
         return None, None, None, f"yt-dlp not installed: {e}"
 
     want_comments = max_comments > 0
+    node = shutil.which("node")
     max_download_bytes = _int_env("YTDLP_MAX_DOWNLOAD_BYTES", 50 * 1024 * 1024, 1024 * 1024, 500 * 1024 * 1024)
     socket_timeout = _float_env("YTDLP_SOCKET_TIMEOUT_SEC", 20.0, 1.0, 120.0)
     def duration_filter(info, *, incomplete=False):
         duration = info.get("duration") if isinstance(info, dict) else None
         return "duration_limit: media exceeds 1800 seconds" if isinstance(duration, (int, float)) and duration > 1800 else None
     ydl_opts = {
+        # Node is supplied by our container; yt-dlp only enables Deno by default.
+        **({"js_runtimes": {"node": {"path": node}}} if node else {}),
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
@@ -623,10 +626,12 @@ def download_subtitles_cli(url: str, out_dir: Path, code: str | None = None, kin
     if not shutil.which("yt-dlp"):
         return "subtitle fallback skipped: yt-dlp CLI not installed"
     flags = {"manual": ["--write-subs"], "generated": ["--write-auto-subs"]}.get(kind, ["--write-subs", "--write-auto-subs"])
+    node = shutil.which("node")
     try:
         subprocess.run(
             [
                 "yt-dlp",
+                *(["--js-runtimes", f"node:{node}"] if node else []),
                 "--skip-download",
                 *flags,
                 "--sub-langs",
@@ -655,7 +660,8 @@ def run_ytdlp_json_cli(url: str, max_comments: int) -> tuple[dict | None, str | 
         return None, "metadata fallback blocked: unsafe URL"
     if not shutil.which("yt-dlp"):
         return None, "metadata fallback skipped: yt-dlp CLI not installed"
-    args = ["yt-dlp", "--skip-download"]
+    node = shutil.which("node")
+    args = ["yt-dlp", "--skip-download", *(["--js-runtimes", f"node:{node}"] if node else [])]
     if detect_platform(url) == "instagram":
         args.extend(["--dump-single-json", "--ignore-no-formats-error", "--compat-options", "no-certifi"])
     else:
@@ -1181,8 +1187,44 @@ def frame_sample_interval(duration_sec: float | None, max_frames: int) -> float:
     return max(2.0, minimum)
 
 
+def scene_sample_times(video_path: Path, times: list[float], interval: float, duration: float, timeout: float) -> list[float]:
+    """Avoid transition edges near uniform anchors without replacing the time coverage.
+
+    A low-resolution scan is bounded to short videos and a fraction of the extraction
+    deadline. Cut timestamps are selection hints; saved assets still use decoded PTS.
+    """
+    if duration > 120 or timeout <= 0:
+        return times
+    try:
+        result = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "info", "-nostdin", "-i", str(video_path),
+             "-map", "0:v:0", "-vf",
+             "setpts=PTS-STARTPTS,fps=10,scale=320:-1,select='gt(scene,0.1)',metadata=print:key=lavfi.scene_score",
+             "-an", "-f", "null", "-"],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=timeout,
+        )
+        cuts = [(float(t), float(score)) for t, score in re.findall(
+            r"pts_time:([0-9.]+)\s*\n[^\n]*lavfi.scene_score=([0-9.]+)", result.stderr)]
+        cuts = sorted((t, score) for t, score in cuts if 0 <= t < duration and math.isfinite(score))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return times
+    selected = []
+    for index, midpoint in enumerate(times):
+        start, end = index * interval, min((index + 1) * interval, duration)
+        # Two scan steps allow for cut detection and seek rounding. Far-away
+        # scenes must not displace the uniform coverage anchor.
+        candidates = [t for t, _ in cuts if start < t < end and abs(t - midpoint) <= 0.2 + 1e-9]
+        if not candidates:
+            selected.append(midpoint)
+            continue
+        cut = min(candidates, key=lambda timestamp: abs(timestamp - midpoint))
+        previous_cut = max([t for t, _ in cuts if start < t < cut] + [start])
+        selected.append((previous_cut + cut) / 2)
+    return selected
+
+
 def sample_video_frames(video_path: Path, out_dir: Path, duration_sec: float | None = None) -> tuple[list[dict], str | None]:
-    """Seek to bounded uniform midpoints; record decoded PTS, never a guessed timestamp."""
+    """Cover the duration with bounded samples; record decoded PTS, never guessed time."""
     frames_dir = out_dir / "ocr-frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
     # Clear prior invocation assets even when validation exits before sampling.
@@ -1205,7 +1247,10 @@ def sample_video_frames(video_path: Path, out_dir: Path, duration_sec: float | N
         times = [0.0]
     frames: list[dict] = []
     warning = None if known_duration else "frame coverage limited: video duration unavailable"
-    deadline = time.monotonic() + _float_env("OCR_FFMPEG_TIMEOUT_SEC", 30.0, 1.0, 180.0)
+    budget = _float_env("OCR_FFMPEG_TIMEOUT_SEC", 30.0, 1.0, 180.0)
+    deadline = time.monotonic() + budget
+    if known_duration:
+        times = scene_sample_times(video_path, times, interval, duration, min(5.0, budget / 4))
     for index, timestamp in enumerate(times, 1):
         frame = frames_dir / f"frame-{index:03d}.png"
         try:
@@ -1537,16 +1582,13 @@ def extract(url: str, out_dir: Path, do_transcribe: bool, do_ocr: bool) -> dict:
     if do_ocr and video_path and video_path.exists():
         visual_text, ocr_err = extract_visual_text(video_path, out_dir, result.get("duration_sec"))
         result["media_assets"].extend(ocr_frame_assets(out_dir))
+        # Acquisition is independent of whether OCR finds text in the video.
+        result["media_assets"].append({
+            "type": "video", "source": "yt-dlp", "path": str(video_path),
+            "url": None, "ocr_text": visual_text, "confidence": "medium",
+        })
         if visual_text:
             visual_blocks.append(visual_text)
-            result["media_assets"].append({
-                "type": "video",
-                "source": "yt-dlp",
-                "path": str(video_path),
-                "url": None,
-                "ocr_text": visual_text,
-                "confidence": "medium",
-            })
             result["extraction_methods"].append("tesseract:ocr")
         if ocr_err:
             errors.append(ocr_err)
@@ -1586,6 +1628,8 @@ def extract(url: str, out_dir: Path, do_transcribe: bool, do_ocr: bool) -> dict:
         image_paths, image_assets, image_warnings = download_image_assets(image_urls, out_dir)
         result["media_assets"].extend(image_assets)
         errors.extend(image_warnings)
+        if image_assets and not (video_path and video_path.exists()) and platform in {"youtube", "instagram", "tiktok"}:
+            errors.append("Visual evidence is limited to preview images; video frames were not captured.")
         for image_path, asset in zip(image_paths, image_assets):
             image_text, image_ocr_err = extract_image_text([image_path])
             if image_text:

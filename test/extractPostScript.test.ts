@@ -11,6 +11,96 @@ function runPythonSnippet(code: string): string {
 }
 
 describe("extract_post.py media helpers", () => {
+  it.skipIf(!["ffmpeg", "ffprobe"].every((tool) => {
+    try { execFileSync(tool, ["-version"], { stdio: "ignore" }); return true; } catch { return false; }
+  }))("keeps uniform anchors when scene transitions are far from those samples", () => {
+    const output = runPythonSnippet(`
+import json, os, subprocess, tempfile
+from pathlib import Path
+from scripts.extract_post import sample_video_frames
+os.environ['OCR_MAX_FRAMES'] = '8'
+os.environ.pop('OCR_FRAME_INTERVAL_SEC', None)
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    video = root / 'scene.mp4'
+    subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=black:s=64x64:r=10:d=16','-vf',"drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,0.2,0.39)'",'-c:v','libx264',str(video)], check=True)
+    frames, warning = sample_video_frames(video, root)
+    print(json.dumps({'times':[f['timestamp_ms'] for f in frames],'warning':warning}))
+`);
+    expect(JSON.parse(output)).toEqual({ times: [1000, 3000, 5000, 7000, 9000, 11000, 13000, 15000], warning: null });
+  }, 20000);
+  it.skipIf(!["ffmpeg", "ffprobe"].every((tool) => {
+    try { execFileSync(tool, ["-version"], { stdio: "ignore" }); return true; } catch { return false; }
+  }))("captures a brief scene between uniform midpoints without losing later coverage", () => {
+    const output = runPythonSnippet(`
+import json, os, subprocess, tempfile
+from pathlib import Path
+from scripts.extract_post import sample_video_frames
+os.environ['OCR_MAX_FRAMES'] = '8'
+os.environ.pop('OCR_FRAME_INTERVAL_SEC', None)
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    video = root / 'brief-scene.mp4'
+    subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=black:s=64x64:r=10:d=8','-vf',"drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,0.2,0.39)'",'-c:v','libx264',str(video)], check=True)
+    frames, warning = sample_video_frames(video, root)
+    pixels = subprocess.run(['ffmpeg','-v','error','-i',str(root / 'ocr-frames' / frames[0]['file']),'-vf','scale=1:1,format=gray','-f','rawvideo','-'], check=True, capture_output=True).stdout
+    print(json.dumps({'times':[f['timestamp_ms'] for f in frames],'pixel':pixels[0],'warning':warning}))
+`);
+    const result = JSON.parse(output);
+    expect(result.warning).toBeNull();
+    expect(result.times).toHaveLength(8);
+    expect(result.pixel).toBeGreaterThan(200);
+    expect(result.times[0]).toBeGreaterThanOrEqual(200);
+    expect(result.times[0]).toBeLessThan(400);
+    expect(result.times.at(-1)).toBeGreaterThanOrEqual(7000);
+  }, 20000);
+  it("enables the installed Node runtime for download, metadata, and subtitle extraction", () => {
+    const output = runPythonSnippet(`
+import json, sys, tempfile, types
+from pathlib import Path
+from unittest.mock import patch
+import scripts.extract_post as e
+options, commands = [], []
+class Downloader:
+    def __init__(self, opts): options.append(opts)
+    def __enter__(self): return self
+    def __exit__(self, *args): pass
+    def extract_info(self, *args, **kwargs): return {"title": "Test"}
+def run(args, **kwargs):
+    commands.append(args)
+    return types.SimpleNamespace(stdout='{"title":"Test"}')
+with tempfile.TemporaryDirectory() as directory, patch.object(e, 'is_allowed_fetch_url', return_value=True), patch.object(e.shutil, 'which', side_effect=lambda name: '/usr/bin/' + name), patch.dict(sys.modules, {'yt_dlp': types.SimpleNamespace(YoutubeDL=Downloader)}), patch.object(e.subprocess, 'run', side_effect=run):
+    e.run_ytdlp('https://youtube.com/watch?v=test', Path(directory), False, False, False, 0)
+    e.run_ytdlp_json_cli('https://youtube.com/watch?v=test', 0)
+    e.download_subtitles_cli('https://youtube.com/watch?v=test', Path(directory))
+print(json.dumps({'runtime': options[0].get('js_runtimes', {}).get('node'), 'cli': [c[c.index('--js-runtimes') + 1] if '--js-runtimes' in c else None for c in commands]}))
+`);
+    expect(JSON.parse(output)).toEqual({ runtime: { path: "/usr/bin/node" }, cli: ["node:/usr/bin/node", "node:/usr/bin/node"] });
+  });
+
+  it("labels preview-only OCR while preserving acquired video even when it contains no readable text", () => {
+    const output = runPythonSnippet(`
+import json, tempfile
+from pathlib import Path
+from unittest.mock import patch
+import scripts.extract_post as e
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    video, image = root / 'video.mp4', root / 'preview.jpg'
+    video.write_bytes(b'video')
+    image.write_bytes(b'image')
+    results = []
+    for downloaded in (None, video):
+        with patch.object(e, 'is_allowed_fetch_url', return_value=True), patch.object(e, 'run_ytdlp', return_value=({'title':'Tutorial','description':'Description'}, None, downloaded, None)), patch.object(e, 'extract_visual_text', return_value=(None, None)), patch.object(e, 'download_image_assets', return_value=([image], [{'type':'image','source':'metadata','path':str(image)}], [])), patch.object(e, 'extract_image_text', return_value=('Preview title', None)):
+            result = e.extract('https://youtube.com/watch?v=test', root, False, True)
+        results.append({'warnings':result['extraction_warnings'], 'video':any(a['type']=='video' for a in result['media_assets'])})
+print(json.dumps(results))
+`);
+    const results = JSON.parse(output);
+    expect(results[0].warnings.join(" ")).toMatch(/preview.*video frames were not captured/i);
+    expect(results[0].video).toBe(false);
+    expect(results[1]).toEqual({ warnings: [], video: true });
+  });
   it('invalidates old frame assets before every early sampling failure', () => {
     const output = runPythonSnippet(`
 import json, tempfile

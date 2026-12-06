@@ -27,6 +27,9 @@ import faster_whisper
 import pypdf
 import youtube_transcript_api
 import yt_dlp
+import yt_dlp_ejs
+from importlib.metadata import version
+assert version("yt-dlp") == "2026.11.23"
 PY
 }
 
@@ -45,7 +48,7 @@ if [[ ! -f "$STAMP_FILE" ]] || ! deps_available; then
         PIP_FLAGS+=(--break-system-packages)
       fi
       python3 -m pip install "${PIP_FLAGS[@]}" \
-        "yt-dlp>=2025.1.1" \
+        "yt-dlp[default]==2026.11.23" \
         "youtube-transcript-api>=1.2.4" \
         "pypdf>=5.0.0" \
         "faster-whisper>=1.0" \
