@@ -1,3 +1,4 @@
+import { hasRedactedUrlCredentials } from "./urlPrivacy.js";
 import Fastify, { type FastifyReply } from "fastify";
 import multipart from "@fastify/multipart";
 import fs from "node:fs";
@@ -574,6 +575,10 @@ export function buildServer(dependencies: { callbackEvents?: EventReservationSto
       const sourceUrl = detail?.finding.source.url;
       if (!detail) return reply.code(404).send({ error: "Finding not found" });
       if (!sourceUrl) return reply.code(400).send({ error: "Finding has no source URL" });
+      if (hasRedactedUrlCredentials(sourceUrl)) return reply.code(409).send({
+        code: "source_credentials_redacted",
+        error: "Source credentials were removed for privacy; resubmit the original URL through the owner intake to retry.",
+      });
       const result = await runPipeline(sourceUrl, { force: true });
       return reply.code(202).send({ queued: true, ...result });
     },
@@ -589,8 +594,12 @@ export function buildServer(dependencies: { callbackEvents?: EventReservationSto
       const retryableRows = listFindings()
         .map((finding) => ({ finding, enrichment: enrichmentProfile(finding) }))
         .filter(({ finding, enrichment }) => enrichment.status === "needs-enrichment" && finding.source.url);
-      const skippedDuplicates = retryableRows.filter(({ finding }) => isSameSourceDuplicate(finding)).map(skippedDuplicatePayload);
-      const candidates = retryableRows.filter(({ finding }) => !isSameSourceDuplicate(finding)).slice(0, limit);
+      const skippedCredentials = retryableRows
+        .filter(({ finding }) => hasRedactedUrlCredentials(finding.source.url!))
+        .map(({ finding }) => ({ id: finding.id, reason: "source_credentials_redacted" as const }));
+      const availableRows = retryableRows.filter(({ finding }) => !hasRedactedUrlCredentials(finding.source.url!));
+      const skippedDuplicates = availableRows.filter(({ finding }) => isSameSourceDuplicate(finding)).map(skippedDuplicatePayload);
+      const candidates = availableRows.filter(({ finding }) => !isSameSourceDuplicate(finding)).slice(0, limit);
       if (request.body?.dryRun === true) {
         return reply.code(200).send({
           dryRun: true,
@@ -599,6 +608,7 @@ export function buildServer(dependencies: { callbackEvents?: EventReservationSto
           queued: 0,
           candidates: candidates.map(enrichCandidatePayload),
           skippedDuplicates,
+          skippedCredentials,
           runs: [],
         });
       }
@@ -613,6 +623,7 @@ export function buildServer(dependencies: { callbackEvents?: EventReservationSto
         queued: runs.length,
         candidates: [],
         skippedDuplicates,
+        skippedCredentials,
         runs,
       });
     },

@@ -38,6 +38,17 @@ const implementationFixture = {
 };
 
 describe("composeFinding()", () => {
+  it("redacts credential URLs before deriving the public filename", async () => {
+    const { composeFinding } = await import("../src/compose.js");
+    const result = composeFinding({
+      extract: { ...extractFixture, title: "https://x.test/?token=syntheticsecret" },
+      research: researchFixture, implementation: implementationFixture,
+    });
+    expect(result.filename).not.toContain("syntheticsecret");
+    expect(result.body).not.toContain("syntheticsecret");
+    expect(result.filename).toContain("redacted");
+  });
+
   it("does not persist URL credentials from source links or extraction warnings", async () => {
     const { composeFinding } = await import("../src/compose.js");
     const url = "https://www.youtube.com/watch?v=lesson&t=42&mcp_token=synthetic-persist-secret";

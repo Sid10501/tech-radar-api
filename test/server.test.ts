@@ -1278,6 +1278,34 @@ describe("server routes", () => {
       expect(res.json().markdown).toContain("# Sample");
     });
 
+    it("rejects redacted credential URLs and reports them as skipped in bulk enrichment", async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "server-redacted-retry-"));
+      const previousDir = process.env["AI_MEMORY_LOCAL_DIR"];
+      try {
+        fs.mkdirSync(path.join(dir, "tech-radar/findings"), { recursive: true });
+        fs.writeFileSync(path.join(dir, "tech-radar/findings/sample.md"), [
+          "# Shortlink workflow", "", "**Source:** x · [Post](https://t.co/abc123?mcp_token=REDACTED)",
+          "**Saved:** 20261207", "", "## TL;DR", "", "A workflow with an unresolved shortlink.",
+          "", "## What the post showed", "", "> Caption: Try https://t.co/abc123?mcp_token=REDACTED",
+          "", "## Fit for Sid", "", "- Target project: tech-radar-api", "- Verdict: `#try-soon`",
+        ].join("\n"));
+        process.env["AI_MEMORY_LOCAL_DIR"] = dir;
+        const headers = { authorization: `Bearer ${TOKEN}` };
+        const response = await app.inject({ method: "POST", url: "/api/admin/enrich/sample.md", headers });
+        expect(response.statusCode).toBe(409);
+        expect(response.json()).toMatchObject({ code: "source_credentials_redacted", error: expect.stringContaining("resubmit") });
+        for (const dryRun of [true, false]) {
+          const bulk = await app.inject({ method: "POST", url: "/api/admin/enrich-weak", headers, payload: { dryRun } });
+          expect(bulk.json()).toMatchObject({ matched: 0, queued: 0, skippedCredentials: [{ id: "sample.md", reason: "source_credentials_redacted" }] });
+        }
+        expect(runnerMock.runPipeline).not.toHaveBeenCalled();
+      } finally {
+        if (previousDir === undefined) delete process.env["AI_MEMORY_LOCAL_DIR"];
+        else process.env["AI_MEMORY_LOCAL_DIR"] = previousDir;
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
     it("POST /api/admin/enrich/:id force-requeues the finding source URL", async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "server-enrich-one-"));
       const findingsDir = path.join(dir, "tech-radar", "findings");
