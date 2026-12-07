@@ -114,6 +114,21 @@ describe("AiMemoryRepo", () => {
     }
   });
 
+  it("matches a redacted article source when retrying with the original credential URL", async () => {
+    const sourceUrl = "https://example.com/article?id=123&mcp_token=syntheticsecret";
+    await repo.writeFindingForSource({
+      sourceUrl, filename: "redacted-article.md",
+      body: "# Article\n\n**Source:** article · [Creator](https://example.com/article?id=123&mcp_token=REDACTED)\n",
+      date: "2026-12-07",
+    });
+    const result = await repo.writeFindingForSource({
+      sourceUrl, filename: "redacted-article-retry.md",
+      body: "# Updated article\n", date: "2026-12-07",
+    });
+    expect(result.filename).toBe("redacted-article.md");
+    expect(result.replacedExisting).toBe(true);
+  });
+
   it("rewrites the existing finding when a retry generates a new filename for the same source URL", async () => {
     const sourceUrl = "https://www.instagram.com/p/example/";
     await repo.pullLatest();

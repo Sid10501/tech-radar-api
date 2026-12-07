@@ -1,3 +1,4 @@
+import { redactUrlSecrets } from "./urlPrivacy.js";
 import { photoCapture, measuredCoverage, needsCaptureReview } from "./lib/captureCoverage.js";
 import { findingFilename } from "./lib/slug.js";
 import { buildWorkflowAuditBlock, linkedArtifactsForExtract } from "./lib/linkedArtifacts.js";
@@ -194,7 +195,7 @@ ${extendedEvidence ? "\n## Extended capture\n\n" + extendedEvidence + "\n" : ""}
 ${implementation.follow_ups.map((f) => `- [ ] ${singleLine(f)}`).join("\n")}
 `;
 
-  return { filename, body };
+  return { filename, body: redactUrlSecrets(body) };
 }
 
 function formatTimestamp(seconds: number): string {

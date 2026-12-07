@@ -1,3 +1,4 @@
+import { redactUrlSecrets } from "./urlPrivacy.js";
 import { findingCoverageSection, youtubeVideoSourceKey } from "./findings.js";
 import { parseCaptureCoverage, type CaptureCoverage } from "./lib/captureCoverage.js";
 import { simpleGit, SimpleGit } from "simple-git";
@@ -158,7 +159,7 @@ export class AiMemoryRepo {
     for (const file of fs.readdirSync(findingsDir).filter((name) => name.endsWith(".md")).sort()) {
       const content = fs.readFileSync(path.join(findingsDir, file), "utf8");
       const existingSourceUrl = sourceUrlFromMarkdown(content);
-      if (existingSourceUrl === sourceUrl) return file;
+      if (existingSourceUrl && redactUrlSecrets(existingSourceUrl) === redactUrlSecrets(sourceUrl)) return file;
       if (sourceKey && existingSourceUrl && canonicalSourceKey(existingSourceUrl) === sourceKey) return file;
     }
     return null;

@@ -219,6 +219,33 @@ describe("server routes", () => {
     } finally { await isolated.close(); delete process.env["MEDIA_UPLOAD_DIR"]; delete process.env["STOCKBOT_UPLOAD_SECRET"]; delete process.env["STOCKBOT_UPLOAD_ALLOWED_ORIGINS"]; fs.rmSync(mediaDir, { recursive: true, force: true }); }
   });
 
+  it("redacts stored URL credentials on every public finding route", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "server-public-url-privacy-"));
+    const previousDir = process.env["AI_MEMORY_LOCAL_DIR"];
+    const url = "https://www.youtube.com/watch?v=lesson&t=42&mcp_token=syntheticsecret";
+    try {
+      fs.mkdirSync(path.join(dir, "tech-radar/findings"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "tech-radar/findings/sample.md"), [
+        "# Public lesson", `**Source:** youtube · [Lesson](${url})`, "**Saved:** 20261207",
+        `**Display:** Public lesson — See ${url}`, "", "## TL;DR", "", `Useful lesson ${url}`,
+        "", "## What the post showed", "", "> Caption: useful lesson", "", "Extraction warnings:",
+        `- Fetch failed: ${url}`, "", "## Links", "", "- Repo: https://github.com/example/lesson",
+      ].join("\n"));
+      process.env["AI_MEMORY_LOCAL_DIR"] = dir;
+      for (const route of ["/api/public/findings", "/api/public/findings/sample.md", "/api/public/findings/rss", "/api/public/audit"]) {
+        const response = await app.inject({ method: "GET", url: route });
+        expect(response.statusCode).toBe(200);
+        expect(response.body).not.toContain("syntheticsecret");
+      }
+      const response = await app.inject({ method: "GET", url: "/api/public/findings" });
+      expect(response.json().findings[0].source.url).toContain("v=lesson&t=42");
+    } finally {
+      if (previousDir === undefined) delete process.env["AI_MEMORY_LOCAL_DIR"];
+      else process.env["AI_MEMORY_LOCAL_DIR"] = previousDir;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("GET /api/public/findings returns public findings without auth", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "server-public-findings-"));
     const findingsDir = path.join(dir, "tech-radar", "findings");

@@ -38,6 +38,16 @@ const implementationFixture = {
 };
 
 describe("composeFinding()", () => {
+  it("does not persist URL credentials from source links or extraction warnings", async () => {
+    const { composeFinding } = await import("../src/compose.js");
+    const url = "https://www.youtube.com/watch?v=lesson&t=42&mcp_token=synthetic-persist-secret";
+    const extract = { ...extractFixture, url, extraction_warnings: [`Failed: ${url}`], source_links: [url] };
+    const { body } = composeFinding({ extract, research: researchFixture, implementation: implementationFixture });
+    expect(body).not.toContain("synthetic-persist-secret");
+    expect(body).toContain("v=lesson&t=42");
+    expect(extract.url).toBe(url);
+  });
+
   it("produces a markdown file with all required sections", async () => {
     const { composeFinding } = await import("../src/compose.js");
 
