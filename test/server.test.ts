@@ -219,6 +219,33 @@ describe("server routes", () => {
     } finally { await isolated.close(); delete process.env["MEDIA_UPLOAD_DIR"]; delete process.env["STOCKBOT_UPLOAD_SECRET"]; delete process.env["STOCKBOT_UPLOAD_ALLOWED_ORIGINS"]; fs.rmSync(mediaDir, { recursive: true, force: true }); }
   });
 
+  it("redacts stored URL credentials on every public finding route", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "server-public-url-privacy-"));
+    const previousDir = process.env["AI_MEMORY_LOCAL_DIR"];
+    const url = "https://www.youtube.com/watch?v=lesson&t=42&mcp_token=syntheticsecret";
+    try {
+      fs.mkdirSync(path.join(dir, "tech-radar/findings"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "tech-radar/findings/sample.md"), [
+        "# Public lesson", `**Source:** youtube · [Lesson](${url})`, "**Saved:** 20261207",
+        `**Display:** Public lesson — See ${url}`, "", "## TL;DR", "", `Useful lesson ${url}`,
+        "", "## What the post showed", "", "> Caption: useful lesson", "", "Extraction warnings:",
+        `- Fetch failed: ${url}`, "", "## Links", "", "- Repo: https://github.com/example/lesson",
+      ].join("\n"));
+      process.env["AI_MEMORY_LOCAL_DIR"] = dir;
+      for (const route of ["/api/public/findings", "/api/public/findings/sample.md", "/api/public/findings/rss", "/api/public/audit"]) {
+        const response = await app.inject({ method: "GET", url: route });
+        expect(response.statusCode).toBe(200);
+        expect(response.body).not.toContain("syntheticsecret");
+      }
+      const response = await app.inject({ method: "GET", url: "/api/public/findings" });
+      expect(response.json().findings[0].source.url).toContain("v=lesson&t=42");
+    } finally {
+      if (previousDir === undefined) delete process.env["AI_MEMORY_LOCAL_DIR"];
+      else process.env["AI_MEMORY_LOCAL_DIR"] = previousDir;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("GET /api/public/findings returns public findings without auth", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "server-public-findings-"));
     const findingsDir = path.join(dir, "tech-radar", "findings");
@@ -1249,6 +1276,34 @@ describe("server routes", () => {
       expect(res.statusCode).toBe(200);
       expect(res.headers["cache-control"]).toBe(EXPECTED_CACHE_CONTROL);
       expect(res.json().markdown).toContain("# Sample");
+    });
+
+    it("rejects redacted credential URLs and reports them as skipped in bulk enrichment", async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "server-redacted-retry-"));
+      const previousDir = process.env["AI_MEMORY_LOCAL_DIR"];
+      try {
+        fs.mkdirSync(path.join(dir, "tech-radar/findings"), { recursive: true });
+        fs.writeFileSync(path.join(dir, "tech-radar/findings/sample.md"), [
+          "# Shortlink workflow", "", "**Source:** x · [Post](https://t.co/abc123?mcp_token=REDACTED)",
+          "**Saved:** 20261207", "", "## TL;DR", "", "A workflow with an unresolved shortlink.",
+          "", "## What the post showed", "", "> Caption: Try https://t.co/abc123?mcp_token=REDACTED",
+          "", "## Fit for Sid", "", "- Target project: tech-radar-api", "- Verdict: `#try-soon`",
+        ].join("\n"));
+        process.env["AI_MEMORY_LOCAL_DIR"] = dir;
+        const headers = { authorization: `Bearer ${TOKEN}` };
+        const response = await app.inject({ method: "POST", url: "/api/admin/enrich/sample.md", headers });
+        expect(response.statusCode).toBe(409);
+        expect(response.json()).toMatchObject({ code: "source_credentials_redacted", error: expect.stringContaining("resubmit") });
+        for (const dryRun of [true, false]) {
+          const bulk = await app.inject({ method: "POST", url: "/api/admin/enrich-weak", headers, payload: { dryRun } });
+          expect(bulk.json()).toMatchObject({ matched: 0, queued: 0, skippedCredentials: [{ id: "sample.md", reason: "source_credentials_redacted" }] });
+        }
+        expect(runnerMock.runPipeline).not.toHaveBeenCalled();
+      } finally {
+        if (previousDir === undefined) delete process.env["AI_MEMORY_LOCAL_DIR"];
+        else process.env["AI_MEMORY_LOCAL_DIR"] = previousDir;
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     });
 
     it("POST /api/admin/enrich/:id force-requeues the finding source URL", async () => {

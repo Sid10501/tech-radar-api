@@ -1,3 +1,4 @@
+import { redactUrlSecrets, redactPublicUrlSecrets } from "./urlPrivacy.js";
 import { parseCaptureCoverage, needsCaptureReview, type CaptureCoverage } from "./lib/captureCoverage.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -196,7 +197,7 @@ function textBetween(body: string, heading: string): string {
 }
 
 function stripMarkdown(value: string): string {
-  return decodeEntities(value)
+  return decodeEntities(redactUrlSecrets(value))
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
@@ -668,7 +669,7 @@ export function toPublicFinding(finding: FindingSummary, appliedMap: AppliedMap 
     triage.retryable = true;
     triage.reasons.push("incomplete_capture");
   }
-  return {
+  return redactPublicUrlSecrets({
     ...rest,
     quality,
     triage,
@@ -677,7 +678,7 @@ export function toPublicFinding(finding: FindingSummary, appliedMap: AppliedMap 
     publicStatus: publicStatusFor(finding, quality, triage),
     isPrivate: false,
     applied: appliedMap[finding.filename] ?? null,
-  };
+  });
 }
 
 function publicStatusFor(finding: FindingSummary, quality: FindingQuality, triage: FindingTriage): PublicFindingStatus {
@@ -837,9 +838,9 @@ export function parseFindingMarkdown(filename: string, markdown: string): Findin
   const directPublicArtifact = isDirectPublicArtifact(platform, sourceUrl, evidence);
   const classification = classifySourceEvidence(markdown, evidence, directPublicArtifact);
   const summary = stripMarkdown(tldr).slice(0, 420) || "No summary available.";
-  const displayHeader = parseDisplayHeader(markdown);
-  const displayTitle = displayHeader?.title || deriveDisplayTitle(title) || title;
-  const displaySummary = displayHeader?.summary || deriveDisplaySummary(tldr) || summary;
+  const displayHeader = parseDisplayHeader(redactUrlSecrets(markdown));
+  const displayTitle = displayHeader?.title || deriveDisplayTitle(redactUrlSecrets(title)) || title;
+  const displaySummary = displayHeader?.summary || deriveDisplaySummary(redactUrlSecrets(tldr)) || summary;
   const retry = parseRetryHistory(markdown);
   const scoredQuality = scoreFinding(markdown, evidence, targetProject, verdict, classification, directPublicArtifact);
   const captureCoverage = parseCaptureCoverage(findingCoverageSection(markdown));
@@ -1264,7 +1265,7 @@ export function getPublicFindingDetail(filename: string, aiMemoryDir = getAiMemo
   const clusteredFinding = listFindings(aiMemoryDir).find((finding) => finding.filename === detail.finding.filename) ?? detail.finding;
   const finding = toPublicFinding(clusteredFinding, loadAppliedMap(aiMemoryDir));
   if (!finding.publicStatus.publishable) return null;
-  const publicMarkdown = withoutPrivateSections(detail.markdown);
+  const publicMarkdown = redactUrlSecrets(withoutPrivateSections(detail.markdown));
   return {
     finding,
     markdown: publicMarkdown,

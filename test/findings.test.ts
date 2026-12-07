@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
+import { buildRssXml } from "../src/rss.js";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -880,6 +881,80 @@ it('keeps explicit bookmark and skip decisions ahead of quality and project heur
 });
 
 describe("public finding shape", () => {
+  it("discards malformed encoded credential URLs in public Markdown", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "public-malformed-url-"));
+    try {
+      fs.mkdirSync(path.join(dir, "tech-radar/findings"), { recursive: true });
+      const url = "https://example.com/?redirect=https%3A%2F%2Fexample.com%2F%3Ftoken%3Dsyntheticsecret%ZZ";
+      fs.writeFileSync(path.join(dir, "tech-radar/findings/sample.md"), SAMPLE_FINDING.replace(
+        "- Repo: https://github.com/example/ponytail",
+        `- Repo: https://github.com/example/ponytail\n- Docs: [lesson](${url})`,
+      ));
+      const detail = getPublicFindingDetail("sample.md", dir);
+      expect(detail).not.toBeNull();
+      expect(detail?.sections.links).toContain("[lesson](https://example.com/?redirect=REDACTED_CREDENTIAL_URL)");
+      expect(JSON.stringify(detail)).not.toContain("syntheticsecret");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["&#115;ynthetic-secret", "synthetic)secret", "synthetic]secret", "synthetic}secret"])("redacts complete credential values in public detail: %s", credential => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "public-url-value-"));
+    try {
+      fs.mkdirSync(path.join(dir, "tech-radar/findings"), { recursive: true });
+      const url = `https://example.com/?token=${credential}&v=lesson&t=42`;
+      fs.writeFileSync(path.join(dir, "tech-radar/findings/sample.md"), SAMPLE_FINDING.replace(
+        "- Repo: https://github.com/example/ponytail",
+        `- Repo: https://github.com/example/ponytail\n- Docs: [lesson](${url})\n- Warning: ${url}`,
+      ));
+      const detail = getPublicFindingDetail("sample.md", dir);
+      expect(detail).not.toBeNull();
+      expect(detail?.sections.links).toContain("[lesson](https://example.com/?token=REDACTED&v=lesson&t=42)");
+      expect(JSON.stringify(detail)).not.toContain("secret");
+      expect(JSON.stringify(detail)).not.toContain("ynthetic");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("redacts credential URL parameters in legacy list, detail, diagnostics, and RSS without changing private data", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "public-url-secrets-"));
+    try {
+      fs.mkdirSync(path.join(dir, "tech-radar/findings"), { recursive: true });
+      const url = "https://www.youtube.com/watch?v=lesson&t=42&mcp_token=synthetic-mcp-value&access_token=synthetic-access-value";
+      const markdown = SAMPLE_FINDING
+        .replace("https://www.instagram.com/reel/DZmyMFoqCRm/", url)
+        .replace("## What the post showed", `**Display:** Safe lesson — See ${url}
+
+## What the post showed`)
+        .replace("Key claims from transcript:", `Extraction warnings:
+- Failed fetching ${url}
+
+Key claims from transcript:`)
+        .replace("- Repo: https://github.com/example/ponytail", `- Repo: https://github.com/example/ponytail
+- Docs: [lesson](${url})`);
+      fs.writeFileSync(path.join(dir, "tech-radar/findings/sample.md"), markdown);
+      const findings = listPublicFindings(dir);
+      const detail = getPublicFindingDetail("sample.md", dir);
+      expect(findings).toHaveLength(1);
+      expect(detail).not.toBeNull();
+      for (const output of [JSON.stringify(findings), JSON.stringify(detail), buildRssXml(findings, { siteBase: "https://radar.example" })]) {
+        expect(output).not.toContain("synthetic-mcp-value");
+        expect(output).not.toContain("synthetic-access-value");
+        expect(output).not.toContain("synthetic mcp value");
+        expect(output).not.toContain("synthetic access value");
+      }
+      expect(findings[0].source.url).toContain("v=lesson&t=42");
+      expect(detail?.sections.links).toContain("https://github.com/example/ponytail");
+      expect(detail?.finding.diagnostics.extractionWarnings[0]).toContain("Failed fetching");
+      expect(getFindingDetail("sample.md", dir)?.finding.source.url).toBe(url);
+      expect(fs.readFileSync(path.join(dir, "tech-radar/findings/sample.md"), "utf8")).toBe(markdown);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("marks weak retryable public findings as needing verification without hiding identifiable tools", () => {
     const finding = parseFindingMarkdown(
       "20260803-gemini-web2api.md",
