@@ -284,6 +284,14 @@ describe("dashboard reason presentation", () => {
 });
 
 describe("dashboard HTML", () => {
+  it('renders video observations separately from transcript and OCR', async () => {
+    const harness = createDashboardHarness();
+    const shown = 'Key claims from transcript:\n(no transcript available)\n\nOn-screen text / OCR:\nOCR ONLY\n\nVideo visual reading:\n- completed\n> 1.000s: MODEL ONLY\n\nExtraction path:\n- video_visual_reading';
+    const html = String(await harness.evaluate(`extractionDetails({sections:{shown:${JSON.stringify(shown)}},markdown:''})`));
+    expect(html).toContain('<summary>Video visual reading</summary>');
+    expect(html.match(/<summary>OCR text<\/summary>(.*?)<\/details>/s)?.[1]).not.toContain('MODEL ONLY');
+    expect(html.match(/<summary>Transcript<\/summary>(.*?)<\/details>/s)?.[1]).not.toContain('MODEL ONLY');
+  });
   it("uses the private recovery order and displays evidence only in owner view", async () => {
     const harness = createDashboardHarness();
     await harness.settle();

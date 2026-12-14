@@ -103,14 +103,14 @@ export interface PublicEnrichmentProfile {
   reasons: EnrichmentReason[];
 }
 
-const evidenceKeys: EvidenceKey[] = ["caption", "transcript", "ocr", "repo", "docs"];
+const evidenceKeys: EvidenceKey[] = ["caption", "transcript", "ocr", "visualReading", "repo", "docs"];
 
 function emptyQualityCounts(): Record<QualityLevel, number> {
   return { strong: 0, review: 0, weak: 0 };
 }
 
 function emptyEvidenceCounts(): Record<EvidenceKey, number> {
-  return { caption: 0, transcript: 0, ocr: 0, repo: 0, docs: 0 };
+  return { caption: 0, transcript: 0, ocr: 0, visualReading: 0, repo: 0, docs: 0 };
 }
 
 function emptyActionCounts(): Record<Action, number> {

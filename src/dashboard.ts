@@ -1144,6 +1144,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       if (f.evidence.caption) bits.push("caption");
       if (f.evidence.transcript) bits.push("transcript");
       if (f.evidence.ocr) bits.push("OCR");
+      if (f.evidence.visualReading) bits.push("visual reading");
       if (f.evidence.repo) bits.push("repo");
       if (f.evidence.docs) bits.push("docs");
       return bits.join(" + ") || "metadata only";
@@ -1154,6 +1155,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         ["caption", f.evidence.caption],
         ["transcript", f.evidence.transcript],
         ["OCR", f.evidence.ocr],
+        ["visual reading", f.evidence.visualReading],
         ["repo", f.evidence.repo],
         ["docs", f.evidence.docs],
       ];
@@ -1493,9 +1495,10 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
 
     function extractionDetails(d) {
       const shown = d.sections.shown || "";
-      const transcript = textAfterAny(shown, "Key claims from transcript:", ["Learning chapters:", "On-screen text / OCR:", "Extraction path:", "Source links found:", "Linked artifacts:", "Top comments:", "Extraction warnings:"]);
-      const chapters = textAfterAny(shown, "Learning chapters:", ["On-screen text / OCR:", "Extraction path:", "Source links found:", "Linked artifacts:", "Top comments:", "Extraction warnings:"]);
-      const ocr = textAfterAny(shown, "On-screen text / OCR:", ["Extraction path:", "Source links found:", "Linked artifacts:", "Top comments:", "Extraction warnings:"]);
+      const transcript = textAfterAny(shown, "Key claims from transcript:", ["Video visual reading:", "Learning chapters:", "On-screen text / OCR:", "Extraction path:", "Source links found:", "Linked artifacts:", "Top comments:", "Extraction warnings:"]);
+      const chapters = textAfterAny(shown, "Learning chapters:", ["Video visual reading:", "On-screen text / OCR:", "Extraction path:", "Source links found:", "Linked artifacts:", "Top comments:", "Extraction warnings:"]);
+      const ocr = textAfterAny(shown, "On-screen text / OCR:", ["Video visual reading:", "Extraction path:", "Source links found:", "Linked artifacts:", "Top comments:", "Extraction warnings:"]);
+      const visualReading = textAfterAny(shown, "Video visual reading:", ["Extraction path:", "Source links found:", "Linked artifacts:", "Top comments:", "Extraction warnings:"]);
       const extractionPath = textAfterAny(shown, "Extraction path:", ["Source links found:", "Linked artifacts:", "Top comments:", "Extraction warnings:"]);
       const sourceLinks = textAfterAny(shown, "Source links found:", ["Linked artifacts:", "Top comments:", "Extraction warnings:"]);
       const linkedArtifacts = textAfterAny(shown, "Linked artifacts:", ["Top comments:", "Extraction warnings:"]);
@@ -1508,6 +1511,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       if (chapters) blocks.push(\`<details open><summary>Learning chapters</summary><div class="details-content markdown">\${markdownToHtml(chapters)}</div></details>\`);
       if (ocr) blocks.push(\`<details><summary>OCR text</summary><div class="details-content markdown">\${markdownToHtml(ocr)}</div></details>\`);
       else blocks.push('<details><summary>OCR text</summary><div class="details-content">No on-screen text was captured for this finding.</div></details>');
+      if (visualReading) blocks.push(\`<details open><summary>Video visual reading</summary><div class="details-content markdown">\${markdownToHtml(visualReading)}</div></details>\`);
       if (extractionPath) blocks.push(\`<details><summary>Extraction path</summary><div class="details-content markdown">\${markdownToHtml(extractionPath)}</div></details>\`);
       if (sourceLinks) blocks.push(\`<details><summary>Source links</summary><div class="details-content markdown">\${markdownToHtml(sourceLinks)}</div></details>\`);
       if (linkedArtifacts) blocks.push(\`<details><summary>Linked artifacts</summary><div class="details-content markdown">\${markdownToHtml(linkedArtifacts)}</div></details>\`);

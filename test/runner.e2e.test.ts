@@ -39,6 +39,7 @@ describe("runPipeline()", () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.doUnmock('../src/visionOcr.js');
     fs.rmSync(bareDir, { recursive: true, force: true });
     fs.rmSync(workDir, { recursive: true, force: true });
   });
@@ -48,8 +49,14 @@ describe("runPipeline()", () => {
     { name: "incomplete carousel", capture: { kind: "enumerated", slides: [{ index: 1, status: "ocr", text: "Cover" }, { index: 2, status: "skipped", text: null }] }, status: "needs_review" },
     { name: "regressed retry", capture: undefined, status: "needs_review", preserve: true },
     { name: "frame-only video", capture: undefined, status: "processed", video: true },
-  ])("runs end-to-end for $name", async ({ capture, status, preserve, video }) => {
+    { name: "disabled reader retains OCR fallback", capture: undefined, status: "processed", video: true, disabled: true },
+    { name: "unreadable frame-only video", capture: undefined, status: "skipped", video: true, unreadable: true },
+  ])("runs end-to-end for $name", async ({ capture, status, preserve, video, disabled, unreadable }) => {
     if (video) { vi.stubEnv('ANTHROPIC_API_KEY', 'test'); vi.stubEnv('VIDEO_READING_ENABLED', '1'); }
+    if (disabled) {
+      vi.stubEnv('VIDEO_READING_ENABLED', '0');
+      vi.doMock('../src/visionOcr.js', () => ({ extractTextWithVision: async () => ({ text: 'Repaired OCR https://github.com/colinhacks/zod', warning: null }) }));
+    }
     const sourceUrl = "https://www.youtube.com/shorts/dQw4w9WgXcQ";
     const canonical = "# Reviewed\n\n**Source:** youtube · [Author](https://www.youtube.com/shorts/dQw4w9WgXcQ)\n\n## Source coverage\n\nOCR returned text for 2 of 2 listed media items.";
     const indexPath = "tech-radar/INDEX.md";
@@ -71,7 +78,7 @@ describe("runPipeline()", () => {
         fs.writeFileSync(path.join(extractionOutDir, "frame.jpg"), "temporary frame");
         if (video) {
           fs.writeFileSync(path.join(extractionOutDir, 'frame.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=', 'base64'));
-          return { ...extractFixture, status: 'partial', caption: null, transcript: null, visual_text: null, media_assets: [{ type: 'screenshot', source: 'video-frame', path: path.join(extractionOutDir, 'frame.png'), timestamp_ms: 5000 }] };
+          return { ...extractFixture, status: 'partial', caption: disabled ? 'Zod schema validator' : null, transcript: null, visual_text: null, media_assets: [{ type: 'screenshot', source: 'video-frame', path: path.join(extractionOutDir, 'frame.png'), timestamp_ms: 5000 }] };
         }
         return { ...extractFixture, instagram_capture: capture };
       }),
@@ -79,7 +86,7 @@ describe("runPipeline()", () => {
     }));
 
     const mockCreate = vi.fn();
-    if (video) mockCreate.mockResolvedValueOnce({ content: [{ type: 'text', text: JSON.stringify({ observations: [{ frame: 0, text: 'Zod schema library https://github.com/colinhacks/zod' }] }) }], stop_reason: 'end_turn', usage: { input_tokens: 500, output_tokens: 100 } });
+    if (video && !disabled) mockCreate.mockResolvedValueOnce({ content: [{ type: 'text', text: JSON.stringify({ observations: [{ frame: 0, text: unreadable ? null : 'Zod schema library https://github.com/colinhacks/zod' }] }) }], stop_reason: 'end_turn', usage: { input_tokens: 500, output_tokens: 100 } });
 
     // Research agent: tool call then final answer
     mockCreate.mockResolvedValueOnce({
@@ -167,13 +174,19 @@ describe("runPipeline()", () => {
       );
 
       expect(runId).toBeTruthy();
+      if (unreadable) {
+        expect(findingPath).toBe('');
+        expect(getRun(runId)?.status).toBe('skipped');
+        expect(mockCreate).toHaveBeenCalledTimes(1);
+        return;
+      }
       expect(findingPath).toContain("tech-radar/findings/");
       expect(findingPath).toMatch(/\.md$/);
 
       const run = getRun(runId);
       expect(run).toBeDefined();
       expect(run?.status).toBe(status);
-      if (video) expect(run?.videoReading?.status).toBe('completed');
+      if (video) expect(run?.videoReading?.status).toBe(disabled ? 'disabled' : 'completed');
       if (capture) {
         expect(registerPipelineRun(run!.url, { force: true }).status).toBe("pending");
       }
@@ -184,7 +197,8 @@ describe("runPipeline()", () => {
       const fullFindingPath = path.join(localDir, findingPath);
       expect(fs.existsSync(fullFindingPath)).toBe(true);
       const findingContent = fs.readFileSync(fullFindingPath, "utf8");
-      if (video) {
+      if (disabled) expect(findingContent).toContain('Repaired OCR');
+      if (video && !disabled) {
         expect(findingContent).toContain('Video visual reading');
         expect(findingContent).toContain('5.000s');
         expect(findingContent).toContain('https://github.com/colinhacks/zod');

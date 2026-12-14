@@ -96,7 +96,7 @@ describe("finding audit helpers", () => {
     expect(auditFindings(rows, 3)).toEqual({
       total: 3,
       quality: { strong: 1, review: 1, weak: 1 },
-      evidence: { caption: 3, transcript: 1, ocr: 1, repo: 2, docs: 1 },
+      evidence: { caption: 3, transcript: 1, ocr: 1, visualReading: 0, repo: 2, docs: 1 },
       actions: { "Create task": 1, Backlog: 0, Skip: 0, Retry: 1, Review: 1 },
       needsEnrichment: 1,
       missingTranscript: 2,
@@ -135,7 +135,7 @@ describe("finding audit helpers", () => {
     expect(audit).toEqual({
       total: 2,
       quality: { strong: 0, review: 1, weak: 1 },
-      evidence: { caption: 2, transcript: 0, ocr: 1, repo: 1, docs: 0 },
+      evidence: { caption: 2, transcript: 0, ocr: 1, visualReading: 0, repo: 1, docs: 0 },
       needsEnrichment: 1,
       missingTranscript: 2,
       missingRepoOrDocs: 1,

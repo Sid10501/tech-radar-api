@@ -9,6 +9,7 @@ export interface FindingEvidence {
   caption: boolean;
   transcript: boolean;
   ocr: boolean;
+  visualReading?: boolean;
   repo: boolean;
   docs: boolean;
 }
@@ -328,6 +329,10 @@ function scoreFinding(
     score += 15;
     reasons.push("OCR");
   }
+  if (evidence.visualReading) {
+    if (!evidence.ocr) score += 15;
+    reasons.push('visual reading');
+  }
   if (evidence.repo) {
     score += 15;
     reasons.push("repo");
@@ -368,8 +373,8 @@ function scoreFinding(
   }
 
   if (!evidence.transcript) reasons.push("needs transcript");
-  if (!evidence.ocr) reasons.push("needs OCR");
-  if (evidence.repo && !directPublicArtifact && (!evidence.transcript || !evidence.ocr)) {
+  if (!evidence.ocr && !evidence.visualReading) reasons.push("needs OCR");
+  if (evidence.repo && !directPublicArtifact && (!evidence.transcript || (!evidence.ocr && !evidence.visualReading))) {
     reasons.push("repo found, source weak");
   }
   score = Math.max(0, Math.min(100, score));
@@ -807,6 +812,7 @@ export function parseFindingMarkdown(filename: string, markdown: string): Findin
   const repoUrl = firstUrl(markdown, "Repo");
   const docsUrl = firstUrl(markdown, "Docs");
   const evidenceMarkers = [
+    'Video visual reading:',
     "Learning chapters:",
     "On-screen text / OCR:",
     "Extraction path:",
@@ -819,6 +825,7 @@ export function parseFindingMarkdown(filename: string, markdown: string): Findin
   const captionText = markerText(shown, "> Caption:", ["Key claims from transcript:", ...evidenceMarkers]);
   const transcriptText = markerText(shown, "Key claims from transcript:", evidenceMarkers);
   const ocrText = markerText(shown, "On-screen text / OCR:", [
+    'Video visual reading:',
     "Extraction path:",
     "Source links found:",
     "Shortlink expansions:",
@@ -828,10 +835,12 @@ export function parseFindingMarkdown(filename: string, markdown: string): Findin
     "Extraction warnings:",
   ]);
   const extractionWarnings = parseBulletLines(markerText(shown, "Extraction warnings:"));
+  const readingText = markerText(shown, 'Video visual reading:', evidenceMarkers.filter(marker => marker !== 'Video visual reading:'));
   const evidence: FindingEvidence = {
     caption: hasCapturedText(captionText, /^\(?(?:none|no caption available)\)?$/i),
     transcript: hasCapturedText(transcriptText, /^[-\s]*(\(no transcript available\)|no transcript available)$/i),
-    ocr: hasCapturedText(ocrText, /^[-\s]*(\(no on-screen text available\)|no on-screen text available|not captured)$/i),
+    ocr: hasCapturedText(ocrText, /^[-\s]*(\(no on[- ]screen text available\)|no on[- ]screen text available|not captured)$/i),
+    ...(readingText ? { visualReading: /^> (?:\d+\.\d{3}s|Time unavailable): \S/m.test(readingText) } : {}),
     repo: isRealGithubRepoUrl(repoUrl) || isRealGithubRepoUrl(sourceUrl) || githubUrls(markdown).some(isRealGithubRepoUrl),
     docs: Boolean(docsUrl),
   };

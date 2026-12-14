@@ -26,14 +26,16 @@
 - [x] Write tests for the five review focus cases and watch failures.
 - [x] Implement reader, integration and silent-audio handling.
 - [x] Run targeted tests, full npm test, npm run build and npm run check:infra.
-- [ ] Commit feature and configuration documentation.
+- [x] Commit feature and configuration documentation.
 
 ### Task 2: Real verification and release
 **Files:** docs/benchmarks/video-reading-2026-12-13.md; local evidence artifacts outside repository.
-- [ ] Run production reader with real sampled frames from the four benchmark files; record raw responses, usage, durations, exact recovered identifiers and failures.
-- [ ] Obtain fresh branch review and fix important findings with regression tests.
+- [x] Run production reader with real sampled frames from the four benchmark files; record raw responses, usage, durations, exact recovered identifiers and failures.
+- [x] Obtain fresh branch review and fix important findings with regression tests.
 - [ ] Publish and merge PR, verify Railway deployment SHA, and run the reader in the deployed container without publishing duplicate research findings or sending Telegram messages.
 - [ ] Update the existing Lab experiment with honest implementation/test results, verify public readback, and report remaining limitations.
 
 ## Execution notes
 The existing user instruction authorizes implementation and deployment; no additional design/merge approval gate is needed. The existing Claude provider is chosen because research already uses it and the optional OpenAI comparison was blocked by credits.
+
+Final same-file verification recovered 22/26 selected identifiers versus 18/26 in existing transcript/OCR. All four live calls completed. Independent review findings were fixed with regression tests; 598 tests, build and infrastructure checks pass. Deployment and public readback remain the release gates below.

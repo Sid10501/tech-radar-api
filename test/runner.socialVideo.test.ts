@@ -38,6 +38,18 @@ const enriched = {
 };
 
 describe("social-video runner routing", () => {
+  it('requires review instead of sending visual-only finance evidence as an empty handoff', async () => {
+    const noText = { ...enriched, caption: null, transcript: null, visual_text: null,
+      video_reading: { status: 'completed' as const, model: 'claude-sonnet-4-6', frames_available: 1, frames_sent: 1, timestamps_ms: [0], elapsed_ms: 1, observations: [{ timestamp_ms: 0, text: '$NVDA shares earnings price target' }] } };
+    const result = await routeEnrichedExtract(noText, 'auto', {
+      classifier: async () => ({ category: 'finance', confidence: 0.9, reasons: ['visual'] }),
+      technology: async () => { throw new Error('must not research'); },
+      finance: async () => { throw new Error('must not submit an empty analysis'); },
+    });
+    expect(result.classification.category).toBe('needs_review');
+    expect(result.branchErrors).toBeUndefined();
+    expect(result.finance).toBeUndefined();
+  });
   it("uses vision to repair noisy finance-list OCR instead of treating nonempty text as sufficient", async () => {
     const vision = vi.fn(async () => ({ text: "10/10 ETFs\n1. VOO\n2. QQQM\n3. DRAM\n4. VXUS\n5. FMTM", warning: null }));
     const repaired = await withVisionFallback({

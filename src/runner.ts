@@ -711,7 +711,8 @@ export function mergeRunStatus(current: Run["status"], proposed: Run["status"]):
 async function extractAndEnrich(extractResult: ExtractResult): Promise<ExtractResult> {
   // Video reading already attempted a bounded provider call, including failures.
   // Do not silently add a second OpenAI call or overwrite its OCR evidence.
-  const visionEnhancedExtract = extractResult.video_reading && hasVideoFrames(extractResult)
+  const visionEnhancedExtract = (extractResult.video_reading?.frames_sent ?? 0) > 0 && hasVideoFrames(extractResult)
+    && !isNoisyFinanceListOcr(extractResult.visual_text ?? '')
     ? extractResult : await withVisionFallback(extractResult);
   return { ...visionEnhancedExtract, enriched_links: await enrichLinksFromExtract(visionEnhancedExtract) };
 }
@@ -743,6 +744,13 @@ export async function routeEnrichedExtract(
   handlers: RouteHandlers,
 ): Promise<{ classification: SocialVideoClassification; technology?: unknown; finance?: StockBotSubmission; branchErrors?: Partial<Record<"technology" | "finance", string>> }> {
   const classification = await classifySocialVideo(extractResult, intent, handlers.classifier);
+  // The finance contract accepts OCR/speech/caption, not these model observations.
+  // Do not turn a visual-only classification into an empty downstream analysis.
+  if (intent === 'auto' && ['finance', 'mixed'].includes(classification.category)
+    && ![extractResult.caption, extractResult.transcript, extractResult.visual_text].some(text => text?.trim())) {
+    return { classification: { category: 'needs_review', confidence: 0,
+      reasons: ['Visual-only finance evidence needs review before handoff; no transcript, caption or OCR is available.'] } };
+  }
   const result: { classification: SocialVideoClassification; technology?: unknown; finance?: StockBotSubmission; branchErrors?: Partial<Record<"technology" | "finance", string>> } = { classification };
   const branches: Array<{ name: "technology" | "finance"; promise: Promise<unknown> }> = [];
   if (classification.category === "technology" || classification.category === "mixed") branches.push({ name: "technology", promise: handlers.technology(extractResult) });

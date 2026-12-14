@@ -15,10 +15,23 @@ function extract(count = 8): ExtractResult {
   return { url: 'https://example.com/demo', platform: 'other', status: 'partial', error: null, title: 'Demo', creator: null, caption: null, hashtags: [], duration_sec: 60, transcript: 'A scroll library', transcript_source: 'whisper', visual_text: 'Lenis', visual_text_for_llm: 'old wrapped OCR', visual_text_source: 'ocr', upload_date: null, raw_metadata_keys: [],
     media_assets: Array.from({ length: count }, (_, i) => { const file = path.join(dir, `${i}.png`); fs.writeFileSync(file, png); return { type: 'screenshot', source: 'video-frame', path: file, timestamp_ms: i * 3000 }; }) };
 }
-function response(observations = [{ frame: 0, text: 'Lenis smooth scrolling. https://github.com/darkroomengineering/lenis' }]) {
+function response(observations: Array<{ frame: number; text: string | null }> = [{ frame: 0, text: 'Lenis smooth scrolling. https://github.com/darkroomengineering/lenis' }]) {
   return { content: [{ type: 'text', text: JSON.stringify({ observations }) }], stop_reason: 'end_turn', usage: { input_tokens: 1000, output_tokens: 100 } };
 }
 describe('bounded video reading', () => {
+  it('does not turn unreadable frames into substantive research evidence', async () => {
+    const result = await withVideoReading(extract(1), { workDir: dir, transport: async () => response([{ frame: 0, text: null }]) });
+    expect(result.video_reading?.status).toBe('unavailable');
+    expect(result.video_reading?.timestamps_ms).toEqual([0]);
+    expect(videoReadingText(result)).toBe('');
+    expect(result.extraction_warnings?.join(' ')).toContain('no useful visible details');
+  });
+  it('redacts recognized credentials and local paths before persisting successful observations', async () => {
+    const result = await withVideoReading(extract(1), { workDir: dir, transport: async () => response([{ frame: 0, text: 'OPENAI_API_KEY=sk-proj-exampleSecret1234567890 password="private-value" /Users/person/private/.env https://example.com/docs?token=private-token https://github.com/acme/tool' }]) });
+    const text = JSON.stringify(result.video_reading);
+    expect(text).not.toMatch(/exampleSecret|private-value|private-token|\/Users\/person/);
+    expect(text).toContain('https://github.com/acme/tool');
+  });
   it('adds timestamped visual details despite nonempty OCR and stale wrapped OCR', async () => {
     const source = extract();
     const result = await withVideoReading(source, { workDir: dir, transport: async () => response() });
@@ -66,6 +79,14 @@ describe('bounded video reading', () => {
     const result = await withVideoReading(source, { workDir: dir, transport: async () => { throw new Error('must not transmit'); } });
     expect(result.video_reading?.status).toBe('unavailable');
     expect(result.video_reading?.frames_sent).toBe(0);
+  });
+  it('drops an incomplete PNG without losing the readable later frame', async () => {
+    const source = extract(2);
+    fs.writeFileSync(source.media_assets![0].path!, png.subarray(0, 24));
+    const result = await withVideoReading(source, { workDir: dir, transport: async () => response() });
+    expect(result.video_reading?.frames_sent).toBe(1);
+    expect(result.video_reading?.observations[0].timestamp_ms).toBe(3000);
+    expect(result.video_reading?.status).toBe('partial');
   });
   it('rejects invented frame indexes and repeated frame attributions', async () => {
     const result = await withVideoReading(extract(1), { workDir: dir, transport: async () => response([{ frame: 999, text: 'invented' }]) });
