@@ -38,6 +38,13 @@ describe("canonicalizeSocialUrl", () => {
 });
 
 describe("classifySocialVideo", () => {
+  it('routes a frame-only software demo using visual observations', async () => {
+    const fallback = async () => ({ category: 'needs_review' as const, confidence: 0, reasons: ['no text'] });
+    const result = await classifySocialVideo({ ...baseExtract, transcript: null, caption: null,
+      video_reading: { status: 'completed', model: 'claude-sonnet-4-6', frames_available: 1, frames_sent: 1, timestamps_ms: [1000], elapsed_ms: 10, observations: [{ timestamp_ms: 1000, text: 'GitHub repository for an open source SDK' }] },
+    }, 'auto', fallback);
+    expect(result.category).toBe('technology');
+  });
   it("honors explicit technology and finance intent without calling the model", async () => {
     const fallback = vi.fn();
     await expect(classifySocialVideo(baseExtract, "technology", fallback)).resolves.toMatchObject({ category: "technology", confidence: 1 });

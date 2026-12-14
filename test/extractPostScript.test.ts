@@ -11,6 +11,18 @@ function runPythonSnippet(code: string): string {
 }
 
 describe("extract_post.py media helpers", () => {
+  it('skips Whisper for a confirmed silent video', () => {
+    const output = runPythonSnippet(`
+import json, sys, types
+from pathlib import Path
+from unittest.mock import patch
+from scripts.extract_post import transcribe
+sys.modules['faster_whisper'] = types.SimpleNamespace(WhisperModel=lambda *a, **k: (_ for _ in ()).throw(Exception('must not initialize Whisper')))
+with patch('scripts.extract_post.shutil.which', return_value='/usr/bin/ffprobe'), patch('scripts.extract_post.subprocess.run', return_value=types.SimpleNamespace(returncode=0, stdout='{"streams":[]}')):
+    print(json.dumps(transcribe(Path('silent.mp4'))))
+`);
+    expect(JSON.parse(output)).toEqual([null, [], 'no audio stream: transcription skipped']);
+  });
   it.skipIf(!["ffmpeg", "ffprobe"].every((tool) => {
     try { execFileSync(tool, ["-version"], { stdio: "ignore" }); return true; } catch { return false; }
   }))("keeps uniform anchors when scene transitions are far from those samples", () => {

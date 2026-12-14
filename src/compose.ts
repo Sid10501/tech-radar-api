@@ -5,6 +5,7 @@ import { buildWorkflowAuditBlock, linkedArtifactsForExtract } from "./lib/linked
 import type { ExtractResult } from "./extract.js";
 import type { ResearchOutput } from "./agents/research.js";
 import type { ImplementationOutput } from "./agents/implementation.js";
+import { videoReadingText } from './videoReading.js';
 
 const OWNER_NAME = process.env["OWNER_NAME"] ?? "the developer";
 
@@ -66,6 +67,15 @@ export function composeFinding(input: {
   const visualTextBlock = extract.visual_text?.trim()
     ? `\nOn-screen text / OCR:\n${extract.visual_text.slice(0, 400)}\n`
     : "";
+  const reading = extract.video_reading;
+  const visualReadingBlock = reading ? [
+    '\nVideo visual reading:',
+    `- ${reading.status}; ${reading.frames_sent} of ${reading.frames_available} sampled frames sent; model: ${reading.model}.`,
+    '- Model observations of sparse frames, not verified product capabilities or complete video coverage.',
+    ...(reading.usage ? [`- Tokens: ${reading.usage.input_tokens} input, ${reading.usage.output_tokens} output; elapsed: ${reading.elapsed_ms} ms.`] : []),
+    ...videoReadingText(extract).split('\n').filter(Boolean).map(line => `> ${singleLine(line)}`),
+    '',
+  ].join('\n') : '';
   const chaptersBlock = (extract.chapters ?? []).length > 0
     ? `\nLearning chapters:\n${extract.chapters!.slice(0, 20).map((chapter) => {
         const title = chapter.title.trim() || "Untitled";
@@ -138,6 +148,7 @@ Key claims from transcript:
 ${(extract.transcript ?? "").slice(0, 400) || "- (no transcript available)"}
 ${chaptersBlock}
 ${visualTextBlock}
+${visualReadingBlock}
 ${extractionMethodsBlock}
 ${sourceLinksBlock}
 ${shortlinkExpansionsBlock}

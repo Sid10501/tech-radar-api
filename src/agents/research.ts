@@ -8,6 +8,7 @@ import { lookupGithubGrounded, reviewGithubSources } from '../githubGrounding.js
 import { RESEARCH_SYSTEM_PROMPT } from './prompts.js';
 import { parseJsonObjectFromModelText } from './json.js';
 import type { ExtractResult } from '../extract.js';
+import { videoReadingText } from '../videoReading.js';
 export { ResearchOutputSchema, type ResearchOutput };
 
 const METADATA_TOOL: Anthropic.Tool = {
@@ -23,7 +24,7 @@ export interface ResearchOptions { memoryDir?: string; deepReview?: boolean }
 export async function runResearch(extract: ExtractResult, options: ResearchOptions = {}): Promise<ResearchOutput> {
   const client = new Anthropic();
   const deepReview = options.deepReview ?? process.env['RESEARCH_DEEP_REVIEW'] === '1';
-  const query = [extract.title, extract.caption, extract.transcript, extract.visual_text, ...(extract.source_links ?? [])].filter(Boolean).join('\n').slice(0, 24000);
+  const query = [extract.title, videoReadingText(extract), extract.caption, extract.transcript, extract.visual_text, ...(extract.source_links ?? [])].filter(Boolean).join('\n').slice(0, 24000);
   const prior = await findPriorIdentities(query, options.memoryDir);
   const direct = githubRepo(extract.url);
   const enriched = extract.enriched_links;

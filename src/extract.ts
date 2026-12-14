@@ -8,6 +8,7 @@ import {
   type ShortlinkExpansion,
 } from "./shortlinks.js";
 import { isAllowedPublicHttpUrl } from "./urlSafety.js";
+import type { VideoReadingResult } from './videoReading.js';
 
 export type LinkedArtifactType =
   | "github_repo"
@@ -51,6 +52,8 @@ export interface ExtractResult {
   transcript_source: "whisper" | "subs" | "document" | null;
   visual_text: string | null;
   visual_text_source: "ocr" | "browser_ocr" | "vision_ocr" | null;
+  /** Model observations kept separate from OCR and speech. */
+  video_reading?: VideoReadingResult;
   upload_date: string | null;
   raw_metadata_keys: string[];
   instagram_capture?: PhotoCapture;

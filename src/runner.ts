@@ -12,6 +12,7 @@ import type { AiMemoryRepoOptions } from "./git.js";
 import { enrichLinksFromExtract } from "./linkEnrichment.js";
 import { extractTextWithVision } from "./visionOcr.js";
 import { visualEvidence } from "./videoEvidence.js";
+import { hasVideoFrames, withVideoReading, videoReadingText, type VideoReadingResult } from './videoReading.js';
 import type { ExtractResult } from "./extract.js";
 import { childArtifactInboxRows } from "./lib/linkedArtifactIntake.js";
 import {
@@ -51,6 +52,7 @@ export interface Run {
   originalName?: string;
   requestedSlide?: number;
   deduplicatedToRunId?: string;
+  videoReading?: VideoReadingResult;
 }
 
 export interface SocialVideoOrigin {
@@ -505,16 +507,24 @@ async function executeRegisteredPipeline(run: Run, opts: RunPipelineOptions): Pr
     await repo.commitAndPush(`tech-radar: pending ${url.slice(0, 60)}`);
 
     // Step 1: Extract
-    const extractResult = run.mediaPath
+    let extractResult = run.mediaPath
       ? await extractLocalMedia({ runId, mediaPath: run.mediaPath, workDir: extractionWorkDir })
       : await extract(url, { outDir: extractionWorkDir });
     if (run.requestedSlide && extractResult.instagram_capture) extractResult.instagram_capture.requested_index = run.requestedSlide;
     if (run.originalName) extractResult.title = run.originalName;
 
+    // Images can carry all useful evidence even when OCR and speech return nothing.
+    // Finance-only intake retains its existing OCR repair/handoff behavior.
+    if ((run.intent ?? 'technology') !== 'finance') {
+      extractResult = await withVideoReading(extractResult, { workDir: extractionWorkDir });
+      run.videoReading = extractResult.video_reading;
+      storeRun(run);
+    }
+
     // Bail early if the post has no usable content — skip agents entirely
     const hasContent = (extractResult.caption && extractResult.caption.trim()) ||
                        (extractResult.transcript && extractResult.transcript.trim()) ||
-                       (extractResult.visual_text && extractResult.visual_text.trim());
+                       (extractResult.visual_text && extractResult.visual_text.trim()) || videoReadingText(extractResult);
     const durationExceeded = typeof extractResult.duration_sec === "number" && extractResult.duration_sec > 1_800;
     if (durationExceeded || extractResult.status === "failed" || !hasContent) {
       const skipReason = durationExceeded
@@ -699,7 +709,10 @@ export function mergeRunStatus(current: Run["status"], proposed: Run["status"]):
 }
 
 async function extractAndEnrich(extractResult: ExtractResult): Promise<ExtractResult> {
-  const visionEnhancedExtract = await withVisionFallback(extractResult);
+  // Video reading already attempted a bounded provider call, including failures.
+  // Do not silently add a second OpenAI call or overwrite its OCR evidence.
+  const visionEnhancedExtract = extractResult.video_reading && hasVideoFrames(extractResult)
+    ? extractResult : await withVisionFallback(extractResult);
   return { ...visionEnhancedExtract, enriched_links: await enrichLinksFromExtract(visionEnhancedExtract) };
 }
 

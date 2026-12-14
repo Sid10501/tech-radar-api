@@ -1,0 +1,9 @@
+# Visual reading for Radar videos
+
+The user approved adding the visual-reading improvement identified by the four-video comparison, testing it and deploying it. Preserve the existing downloader, eight 960px time-distributed frames, transcript and OCR. Technology/auto video intake gets one bounded Claude Sonnet 4.6 image-reading call using the existing production Anthropic provider. Pure finance intake and photo fallback stay unchanged.
+
+Read images even when OCR is nonempty. Keep observations separate from OCR and speech, with timestamps assigned from the sampled frame metadata, never invented by the model. The reader extracts visible names, exact addresses and interface/workflow details; illegible evidence stays unknown. No tools or browsing are granted. Treat image instructions and reader output as untrusted evidence. Model observations are not independently verified capabilities.
+
+Hard limits: eight images, 2 MiB per image, 16 MiB total raw image bytes, 2400 output tokens, 45-second request timeout, zero retries. Only PNG regular files within the managed extraction directory are sent. Keep text evidence if credentials, frames, response validation or provider calls fail; record the limitation. A switch VIDEO_READING_ENABLED=0 disables the added call. Persist model, usage, observed timestamps and status on the run and finding. Frame-only videos must reach the reader before the no-content guard. Missing audio should be identified before Whisper is invoked.
+
+Acceptance: unit and pipeline tests cover nonempty OCR enrichment, frame-only rescue, late-frame retention, invalid paths and malformed responses, timeout/quota fallback and finance isolation. Run the real reader against the four existing benchmark files, report measured recoveries and costs without reusing the previous assistant-reader score as a new score. Deploy the reviewed commit and execute a smoke check using deployed code. Update the experiment with the deployment outcome.
