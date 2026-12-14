@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { ProviderCreditsError } from "./agents/anthropicClient.js";
 import https from "node:https";
 import fs from "node:fs";
 import path from "node:path";
@@ -665,7 +666,7 @@ async function executeRegisteredPipeline(run: Run, opts: RunPipelineOptions): Pr
 
   } catch (err) {
     run.status = mergeRunStatus(run.status, "failed");
-    run.error = err instanceof Error ? err.message : String(err);
+    run.error = describeRunFailure(err);
     run.finishedAt = new Date().toISOString();
     storeRun(run);
 
@@ -717,6 +718,15 @@ async function extractAndEnrich(extractResult: ExtractResult): Promise<ExtractRe
   return { ...visionEnhancedExtract, enriched_links: await enrichLinksFromExtract(visionEnhancedExtract) };
 }
 
+/** Never record an empty error: blank INBOX rows cannot be diagnosed or retried by reason. */
+export function describeRunFailure(err: unknown): string {
+  if (err instanceof ProviderCreditsError) return err.message;
+  const message = err instanceof Error ? err.message.trim() : String(err ?? "").trim();
+  if (message) return message;
+  const name = err instanceof Error && err.name && err.name !== "Error" ? err.name : "";
+  return name ? `${name} (no message)` : "Unknown error (no message)";
+}
+
 // Only allow known diagnostic categories into the shared ledger and notifications.
 function routedFailureSummary(branch: string, message: string): string {
   if (branch === "finance") {
@@ -729,6 +739,9 @@ function routedFailureSummary(branch: string, message: string): string {
   }
   if (/credit balance is too low|insufficient[ _-]credits?|out of credits/i.test(message)) return "Technology branch failed (insufficient provider credits)";
   if (/insufficient_quota|rate_limit_error/i.test(message)) return "Technology branch failed (provider quota or rate limit)";
+  if (/overloaded|\b5\d\d\b.*"type":"error"|api_error|Connection error/i.test(message)) return "Technology branch failed (provider overloaded or unavailable)";
+  if (/did not return valid JSON|iteration budget|returned no text content|exceeded \d+ iterations/i.test(message)) return "Technology branch failed (agent did not produce a valid answer)";
+  if (/^GitHub|github\.com|GitHub API/i.test(message)) return "Technology branch failed (GitHub lookup error)";
   return "Technology branch failed";
 }
 

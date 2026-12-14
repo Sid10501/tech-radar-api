@@ -1,4 +1,5 @@
 import { hasRedactedUrlCredentials } from "./urlPrivacy.js";
+import { readStillFailing, type FailureReason } from "./failedRuns.js";
 import Fastify, { type FastifyReply } from "fastify";
 import multipart from "@fastify/multipart";
 import fs from "node:fs";
@@ -581,6 +582,30 @@ export function buildServer(dependencies: { callbackEvents?: EventReservationSto
       });
       const result = await runPipeline(sourceUrl, { force: true });
       return reply.code(202).send({ queued: true, ...result });
+    },
+  );
+
+  // Re-queue URLs whose latest INBOX row is still `failed`, e.g. after topping up credits.
+  app.post<{ Body: { limit?: number; dryRun?: boolean; reasons?: FailureReason[] } }>(
+    "/api/admin/retry-failed",
+    { preHandler: authMiddleware },
+    async (request, reply) => {
+      await ensureAiMemoryCheckout();
+      const requestedLimit = Number(request.body?.limit ?? 10);
+      const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(50, Math.trunc(requestedLimit))) : 10;
+      const reasons = Array.isArray(request.body?.reasons) && request.body.reasons.length ? new Set(request.body.reasons) : null;
+      const failing = readStillFailing(path.join(getAiMemoryDir(), "tech-radar", "INBOX.md"))
+        .filter((row) => !reasons || reasons.has(row.reason));
+      const skippedCredentials = failing.filter((row) => hasRedactedUrlCredentials(row.url)).map((row) => ({ url: row.url, reason: "source_credentials_redacted" as const }));
+      const candidates = failing.filter((row) => !hasRedactedUrlCredentials(row.url)).slice(0, limit);
+      const summary = { limit, matched: failing.length, skippedCredentials, candidates: candidates.map(({ url, date, reason }) => ({ url, date, reason })) };
+      if (request.body?.dryRun !== false) return reply.code(200).send({ dryRun: true, queued: 0, ...summary, runs: [] });
+      const runs = [];
+      for (const row of candidates) {
+        try { runs.push(await runPipeline(row.url, { force: true })); }
+        catch (error) { runs.push({ url: row.url, error: error instanceof DuplicateRunError ? "already queued" : "could not queue" }); }
+      }
+      return reply.code(202).send({ dryRun: false, queued: runs.filter((run) => !("error" in run)).length, ...summary, runs });
     },
   );
 

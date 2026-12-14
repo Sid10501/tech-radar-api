@@ -9,6 +9,7 @@ import { RESEARCH_SYSTEM_PROMPT } from './prompts.js';
 import { parseJsonObjectFromModelText } from './json.js';
 import type { ExtractResult } from '../extract.js';
 import { videoReadingText } from '../videoReading.js';
+import { createMessageWithFallback } from './anthropicClient.js';
 export { ResearchOutputSchema, type ResearchOutput };
 
 const METADATA_TOOL: Anthropic.Tool = {
@@ -44,6 +45,7 @@ export async function runResearch(extract: ExtractResult, options: ResearchOptio
   const systemBlock: Anthropic.TextBlockParam & { cache_control: { type: 'ephemeral' } } = { type: 'text', text: RESEARCH_SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } };
   let metadataUsed = false; let reviewUsed = false; let toolRounds = 0;
   const maxToolRounds = deepReview ? 2 : 1;
+  const onFallback = ({ from, to, reason }: { from: string; to: string; reason: string }) => { context.warnings!.push(`Research used fallback model ${to} because ${from} was unavailable (${reason}).`); };
 
   function validate(text: string): ResearchOutput {
     const result = parseAgentOutput(JSON.stringify(parseJsonObjectFromModelText<unknown>(text)), ResearchDraftSchema, 'research');
@@ -52,7 +54,7 @@ export async function runResearch(extract: ExtractResult, options: ResearchOptio
   }
   for (let iteration = 0; iteration < 10; iteration++) {
     const tools = toolRounds < maxToolRounds ? [...(!metadataUsed ? [METADATA_TOOL] : []), ...(deepReview && !reviewUsed ? [REVIEW_TOOL] : [])] : [];
-    const response = await client.messages.create({ model: 'claude-sonnet-4-6', max_tokens: 4096, system: [systemBlock], ...(tools.length ? { tools } : {}), messages });
+    const { message: response } = await createMessageWithFallback(client.messages, { max_tokens: 4096, system: [systemBlock], ...(tools.length ? { tools } : {}), messages }, onFallback);
     if (response.stop_reason === 'end_turn') {
       const textBlock = response.content.find((block): block is Anthropic.TextBlock => block.type === 'text');
       if (!textBlock) throw new Error('Research agent returned no text content');
@@ -86,9 +88,11 @@ export async function runResearch(extract: ExtractResult, options: ResearchOptio
       messages.push({ role: 'user', content: results });
       continue;
     }
-    messages.push({ role: 'assistant', content: response.content });
+    // max_tokens, pause_turn or another stop: never leave an assistant turn last (prefill is rejected on 4.6+ models).
+    messages.push({ role: 'assistant', content: response.content.length ? response.content : [{ type: 'text', text: '(no output)' }] },
+      { role: 'user', content: response.stop_reason === 'max_tokens' ? 'Your answer was cut off. Return the complete JSON object again, more concisely.' : 'Return the final raw JSON object now.' });
   }
-  const fallback = await client.messages.create({ model: 'claude-sonnet-4-6', max_tokens: 4096, system: [systemBlock], messages: [{ role: 'user', content: [initial, wrapAsUntrusted(JSON.stringify(context.evidence), { label: 'collected GitHub source evidence' }), 'No tools are available. Output only raw JSON. Keep unresolved metrics null and examples pseudocode.'].join('\n\n') }] });
+  const { message: fallback } = await createMessageWithFallback(client.messages, { max_tokens: 4096, system: [systemBlock], messages: [{ role: 'user', content: [initial, wrapAsUntrusted(JSON.stringify(context.evidence), { label: 'collected GitHub source evidence' }), 'No tools are available. Output only raw JSON. Keep unresolved metrics null and examples pseudocode.'].join('\n\n') }] }, onFallback);
   const textBlock = fallback.content.find((block): block is Anthropic.TextBlock => block.type === 'text');
   if (!textBlock) throw new Error('Research agent exceeded its iteration budget');
   return validate(textBlock.text);
