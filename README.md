@@ -170,9 +170,15 @@ Copy `.env.example` to `.env`:
 | `STOCKBOT_UPLOAD_SECRET` | For direct browser upload | HMAC secret for StockBot-issued upload tickets |
 | `STOCKBOT_UPLOAD_ALLOWED_ORIGINS` | For direct browser upload | Exact comma-separated StockBot dashboard origins; wildcard and credentials are not allowed |
 | `ROUTER_MODEL` | No | Model used only when deterministic routing is inconclusive |
+| `RADAR_MODEL` | No | Research and implementation agent model (default `claude-sonnet-4-6`) |
+| `RADAR_FALLBACK_MODEL` | No | Model tried once when the primary is overloaded, rate limited, failing or retired (default `claude-haiku-4-5`; `none` disables) |
 | `PUBLIC_FEED_ALLOWED_ORIGINS` | No | Comma-separated exact origins granted CORS access to `/api/public/*` (no wildcard; empty = no CORS) |
 | `PUBLIC_SITE_RADAR_BASE` | No | Base URL for RSS item links, e.g. `https://your-site.dev/radar` (default: the request origin) |
 | `PORT` | No | HTTP port (default: `3000`) |
+
+### Retrying failed runs
+
+`POST /api/admin/retry-failed` (owner auth) lists URLs whose latest INBOX row is still `failed`, grouped by reason (`provider_credits`, `provider_unavailable`, `agent_budget`, `tiktok_photo`, `extract`, `unrecorded`, `other`). It is a dry run unless the body sets `"dryRun": false`. Optional `limit` (1-50, default 10) and `reasons` filter, e.g. `{"dryRun": false, "reasons": ["provider_credits"]}` after topping up credits.
 
 ### 5. Run locally
 

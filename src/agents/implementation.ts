@@ -9,6 +9,7 @@ import {
 } from "../schemas/implementationOutput.js";
 import { IMPLEMENTATION_SYSTEM_PROMPT } from "./prompts.js";
 import { parseJsonObjectFromModelText } from "./json.js";
+import { createMessageWithFallback } from "./anthropicClient.js";
 import type { ExtractResult } from "../extract.js";
 import type { ResearchOutput } from "./research.js";
 
@@ -140,51 +141,37 @@ export async function runImplementation(
     cache_control: { type: "ephemeral" },
   };
 
-  let iterations = 0;
-  const MAX_ITERATIONS = 10;
+  // Tool rounds are budgeted separately from answer attempts: the prompt asks for ~4 reads,
+  // so the model gets a few spare rounds, then tools are switched off and it must answer.
+  const MAX_TOOL_ROUNDS = 6;
+  const MAX_ITERATIONS = 12;
+  let toolRounds = 0;
 
-  while (iterations < MAX_ITERATIONS) {
-    iterations++;
+  const tryParse = (text: string): ImplementationOutput | null => {
+    try {
+      const jsonPayload = JSON.stringify(
+        normalizeImplementationOutput(parseJsonObjectFromModelText<Record<string, unknown>>(text)),
+      );
+      const validated = parseAgentOutput(jsonPayload, ImplementationOutputSchema, "implementation");
+      return validated.ok ? validated.data : null;
+    } catch {
+      return null;
+    }
+  };
 
-    const response = await client.messages.create({
-      model: "claude-sonnet-4-6",
+  for (let iteration = 0; iteration < MAX_ITERATIONS; iteration++) {
+    const toolsExhausted = toolRounds >= MAX_TOOL_ROUNDS;
+    const { message: response } = await createMessageWithFallback(client.messages, {
       max_tokens: 4096,
       system: [systemBlock],
       tools: TOOLS,
+      // Keep tool definitions so earlier tool_use blocks stay valid, but stop new calls once over budget.
+      ...(toolsExhausted ? { tool_choice: { type: "none" as const } } : {}),
       messages,
     });
 
-    if (response.stop_reason === "end_turn") {
-      const textBlock = response.content.find((b): b is Anthropic.TextBlock => b.type === "text");
-      if (!textBlock) {
-        throw new Error("Implementation agent returned no text content");
-      }
-      try {
-        const jsonPayload = JSON.stringify(
-          normalizeImplementationOutput(
-            parseJsonObjectFromModelText<Record<string, unknown>>(textBlock.text),
-          ),
-        );
-        const validated = parseAgentOutput(
-          jsonPayload,
-          ImplementationOutputSchema,
-          "implementation",
-        );
-        if (!validated.ok) {
-          throw new Error(validated.error);
-        }
-        return validated.data;
-      } catch {
-        messages.push({ role: "assistant", content: response.content });
-        messages.push({
-          role: "user",
-          content: "Your response was not valid JSON. Output ONLY the raw JSON object — no markdown, no code blocks, no explanation.",
-        });
-        continue;
-      }
-    }
-
-    if (response.stop_reason === "tool_use") {
+    if (response.stop_reason === "tool_use" && !toolsExhausted) {
+      toolRounds++;
       messages.push({ role: "assistant", content: response.content });
 
       const toolUseBlocks = response.content.filter(
@@ -204,13 +191,31 @@ export async function runImplementation(
           content: result,
         });
       }
-
-      messages.push({ role: "user", content: toolResults });
+      const budgetNote = toolRounds >= MAX_TOOL_ROUNDS
+        ? [{ type: "text" as const, text: "Tool budget reached. Using what you have read, output ONLY the final raw JSON object now." }]
+        : [];
+      messages.push({ role: "user", content: [...toolResults, ...budgetNote] });
       continue;
     }
 
-    messages.push({ role: "assistant", content: response.content });
+    const text = response.content
+      .filter((b): b is Anthropic.TextBlock => b.type === "text")
+      .map((b) => b.text)
+      .join("\n");
+    const parsed = text ? tryParse(text) : null;
+    if (parsed) return parsed;
+
+    // Never leave an assistant turn last: prefill is rejected on 4.6+ models.
+    // A tool_use turn over budget cannot be echoed without results, so keep only its text.
+    const echoed = response.content.filter((b) => b.type === "text");
+    messages.push({ role: "assistant", content: echoed.length ? echoed : [{ type: "text", text: "(no output)" }] });
+    messages.push({
+      role: "user",
+      content: response.stop_reason === "max_tokens"
+        ? "Your answer was cut off. Output ONLY the complete raw JSON object again, more concisely."
+        : "Your response was not valid JSON. Output ONLY the raw JSON object — no markdown, no code blocks, no explanation.",
+    });
   }
 
-  throw new Error(`Implementation agent exceeded ${MAX_ITERATIONS} iterations without finishing`);
+  throw new Error(`Implementation agent did not return valid JSON after ${MAX_ITERATIONS} attempts (${toolRounds} tool rounds)`);
 }
