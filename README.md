@@ -309,6 +309,9 @@ Returns last 50 runs.
 ### `GET /runs/:id`
 Returns a single run by ID.
 
+### `POST /mcp`
+Read-only MCP endpoint for agents. Bearer `MCP_TOKEN` or `AUTH_TOKEN`. See [Ask my radar](#ask-my-radar-mcp-server).
+
 ### `GET /api/public/findings`
 Public, sanitized finding summaries — no auth. Each item includes `applied: null | { appliedAt, link, note? }` sourced from `tech-radar/applied.json`.
 
@@ -319,6 +322,53 @@ RSS 2.0 feed of the 20 newest public findings (`application/rss+xml`). Descripti
 Public, sanitized markdown detail for one finding — private sections are removed.
 
 ---
+
+## Ask my radar (MCP server)
+
+A read-only [MCP](https://modelcontextprotocol.io) server so Claude Code, Codex or any MCP client can query your findings and ai-memory notes mid-task ("have I saved anything about Postgres MCP servers?", "what's on my try-soon list for StockBot?").
+
+| Tool | What it does |
+|---|---|
+| `search_radar` | Keyword search over findings and notes (`GLOBAL_MEMORY.md`, `domains/`, `sessions/`). Filters: `scope`, `project`, `verdict`, `limit`. |
+| `list_findings` | Newest-first browse with `project`, `verdict`, `tag`, `since` filters. |
+| `get_finding` | Full finding by id (filename): metadata, TL;DR, links, kickstarter, fit, implementation idea; `includeMarkdown` for the raw file. |
+| `read_note` | Read an allow-listed ai-memory note, or list them when called without a path. |
+
+Nothing writes to ai-memory, and note reads reuse the same allow-list and symlink guards as the research agent.
+
+### Local (stdio)
+
+Reads `AI_MEMORY_LOCAL_DIR`, else `~/.ai-memory` (the symlink `ai-memory/setup.sh` creates).
+
+```bash
+# Claude Code
+npm run build   # once, in tech-radar-api
+claude mcp add ask-my-radar -- node /path/to/tech-radar-api/dist/src/mcp/stdio.js
+```
+
+```toml
+# Codex: ~/.codex/config.toml
+[mcp_servers.ask-my-radar]
+command = "node"
+args = ["/path/to/tech-radar-api/dist/src/mcp/stdio.js"]
+```
+
+To run from source without building, use `/path/to/tech-radar-api/node_modules/.bin/tsx /path/to/tech-radar-api/src/mcp/stdio.ts` as the command. Add `AI_MEMORY_LOCAL_DIR` to the server env if your checkout is not at `~/.ai-memory`.
+
+### Remote (Railway)
+
+The deployed service exposes the same tools at `POST /mcp` (Streamable HTTP, stateless, JSON responses). It pulls the latest ai-memory before each request using the existing sync TTL. Set `MCP_TOKEN` on Railway; requests need `Authorization: Bearer <MCP_TOKEN>` (the owner `AUTH_TOKEN` also works). With neither set the endpoint returns 401.
+
+```bash
+claude mcp add --transport http ask-my-radar https://<your-railway-domain>/mcp --header "Authorization: Bearer $RADAR_MCP_TOKEN"
+```
+
+```toml
+# Codex
+[mcp_servers.ask-my-radar]
+url = "https://<your-railway-domain>/mcp"
+bearer_token_env_var = "RADAR_MCP_TOKEN"
+```
 
 ## Tech stack
 
