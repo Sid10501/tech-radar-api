@@ -2,7 +2,7 @@
 # radar-clip: turn a rough macOS screen recording into post-ready assets,
 # optionally narrated in Sid's ElevenLabs voice.
 #
-#   scripts/radar-clip.sh <recording.mov> <slug> [--narrate script.txt] [--keep-idle]
+#   scripts/radar-clip.sh <recording.mov> <slug> [--narrate script.txt | --draft-script finding.md] [--keep-idle]
 #
 # Outputs to ${RADAR_CLIP_DIR:-$HOME/Movies/radar-clips}/<slug>/:
 #   clip.mp4      16:9, idle (frozen) stretches removed, 1080p max, H.264
@@ -10,6 +10,9 @@
 #   preview.gif   10s, 720px wide, for the portfolio card / README
 #   poster.jpg    frame from 1s in, for OG images
 #   narration.mp3 + narrated.mp4 / narrated-vertical.mp4 when --narrate is given
+#   script.txt    with --draft-script: Claude Code (`claude -p`) drafts a ~20s voice-over
+#                 from the finding, your take and the clip length, then narrates it.
+#                 Edit script.txt and rerun with --narrate to change the wording.
 #
 # Narration needs ELEVENLABS_VOICE_ID and an API key. The key is read from
 # ELEVENLABS_API_KEY, or else from the macOS Keychain item "elevenlabs":
@@ -20,10 +23,11 @@ set -euo pipefail
 usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 [[ $# -ge 2 ]] || usage
 input=$1; slug=$2; shift 2
-narration_file=""; keep_idle=0
+narration_file=""; draft_from=""; keep_idle=0
 while [[ $# -gt 0 ]]; do
   case $1 in
     --narrate) narration_file=${2:?--narrate needs a text file}; shift 2 ;;
+    --draft-script) draft_from=${2:?--draft-script needs a finding .md file}; shift 2 ;;
     --keep-idle) keep_idle=1; shift ;;
     *) usage ;;
   esac
@@ -65,7 +69,23 @@ ffmpeg -hide_banner -loglevel error -y -t 10 -i "$out/clip.mp4" -filter_complex 
   "$out/preview.gif"
 ffmpeg -hide_banner -loglevel error -y -ss 1 -i "$out/clip.mp4" -frames:v 1 -q:v 3 "$out/poster.jpg"
 
-# 4. Optional narration in Sid's voice.
+# 4. Optional: let Claude Code draft the voice-over from the finding.
+if [[ -n $draft_from ]]; then
+  [[ -f $draft_from ]] || { echo "No such finding: $draft_from" >&2; exit 1; }
+  command -v claude >/dev/null || { echo "--draft-script needs the Claude Code CLI (claude)" >&2; exit 1; }
+  seconds=$(python3 -c "import sys; print(round(float(sys.argv[1])))" "$(duration "$out/clip.mp4")")
+  echo "→ script.txt (drafted by claude for a ${seconds}s clip)"
+  claude -p "Write a spoken voice-over for a ${seconds}-second screen recording about the tool in this Tech Radar finding. \
+Speak as Sid, first person, plain and specific: what it is, what I did with it, and whether I recommend it. \
+If the finding has a Fit for Sid section or a verdict, keep that honest, including what did not work. \
+About $((seconds * 5 / 2)) words, no more than $((seconds * 3)). No hype words, no emoji, no stage directions. Output only the words to speak." \
+    < "$draft_from" > "$out/script.txt"
+  [[ -s $out/script.txt ]] || { echo "claude returned an empty script" >&2; exit 1; }
+  cat "$out/script.txt"
+  narration_file="$out/script.txt"
+fi
+
+# 5. Optional narration in Sid's voice.
 if [[ -n $narration_file ]]; then
   [[ -f $narration_file ]] || { echo "No such narration script: $narration_file" >&2; exit 1; }
   : "${ELEVENLABS_VOICE_ID:?Set ELEVENLABS_VOICE_ID to the ID of your cloned voice}"
