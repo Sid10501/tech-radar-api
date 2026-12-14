@@ -60,6 +60,30 @@ describe("loadAppliedMap()", () => {
     });
   });
 
+  it("keeps Sid's verdict, take and HTTPS media; drops unknown verdicts and non-HTTPS media", () => {
+    const dir = makeAiMemoryDir("applied-map-verdict-");
+    fs.writeFileSync(
+      path.join(dir, "tech-radar", "applied.json"),
+      JSON.stringify({
+        "20260615-video-by-shawnchee.md": {
+          appliedAt: "2026-12-14", link: "https://example.com/clip", verdict: "skip", take: "  Slow and flaky on my repo.  ",
+          media: "https://example.com/clip.gif",
+        },
+        "mixed.md": { appliedAt: "2026-12-14", link: "https://example.com/m", verdict: "mixed", media: "http://example.com/x.gif" },
+        "other.md": { appliedAt: "2026-12-14", link: "https://example.com/x", verdict: "love-it" },
+      }),
+    );
+
+    const map = loadAppliedMap(dir);
+
+    expect(map["20260615-video-by-shawnchee.md"]).toEqual({
+      appliedAt: "2026-12-14", link: "https://example.com/clip", verdict: "skip", take: "Slow and flaky on my repo.",
+      media: "https://example.com/clip.gif",
+    });
+    expect(map["mixed.md"]).toEqual({ appliedAt: "2026-12-14", link: "https://example.com/m" });
+    expect(map["other.md"]).toEqual({ appliedAt: "2026-12-14", link: "https://example.com/x" });
+  });
+
   it("returns an empty map when applied.json is missing", () => {
     const dir = makeAiMemoryDir("applied-map-missing-");
 
