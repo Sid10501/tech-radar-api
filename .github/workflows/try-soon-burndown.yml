@@ -1,0 +1,113 @@
+name: Try-soon burndown
+
+# Weekly: pick one #try-soon finding, run its kickstarter in a throwaway repo,
+# record pass/fail as a Lab experiment. Passes are added to ai-memory's applied.json.
+#
+# Setup (repo Settings > Secrets and variables > Actions):
+#   secrets.ANTHROPIC_API_KEY   plan stage
+#   secrets.RADAR_AUTH_TOKEN    same value as the service's AUTH_TOKEN
+#   secrets.AI_MEMORY_TOKEN     fine-grained PAT, Contents read/write on Sid10501/ai-memory
+#   vars.RADAR_URL              e.g. https://<your-railway-domain>
+
+on:
+  schedule:
+    - cron: "0 14 * * 0" # Sundays 14:00 UTC
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Plan and execute, but do not write to the Lab or applied.json"
+        type: boolean
+        default: true
+      batch:
+        description: "How many runnable findings to test in this run (backlog catch-up, max 10)"
+        type: number
+        default: 1
+
+permissions: {}
+
+concurrency:
+  group: try-soon-burndown
+  cancel-in-progress: false
+
+env:
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Sid10501/ai-memory
+          token: ${{ secrets.AI_MEMORY_TOKEN }}
+          path: ai-memory
+      - uses: actions/setup-node@v4
+        with: { node-version: "24", cache: npm }
+      - run: npm ci
+      - run: npx tsx scripts/burndown.ts plan --ai-memory ai-memory --out burndown/plan
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          RADAR_URL: ${{ vars.RADAR_URL }}
+          RADAR_AUTH_TOKEN: ${{ secrets.RADAR_AUTH_TOKEN }}
+          BURNDOWN_BATCH: ${{ inputs.batch || 1 }}
+      - uses: actions/upload-artifact@v4
+        with: { name: burndown-plan, path: burndown/plan }
+
+  # Runs commands derived from finding text. No secrets and no token permissions here.
+  execute:
+    needs: plan
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      # No npm cache here: this job runs untrusted commands, and a saved cache
+      # would be restored into the jobs that hold secrets.
+      - uses: actions/setup-node@v4
+        with: { node-version: "24" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with: { name: burndown-plan, path: burndown/plan }
+      - run: npx tsx scripts/burndown.ts execute --in burndown/plan --out "$RUNNER_TEMP/burndown-out"
+      - uses: actions/upload-artifact@v4
+        with: { name: burndown-results, path: "${{ runner.temp }}/burndown-out" }
+
+  record:
+    needs: execute
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Sid10501/ai-memory
+          token: ${{ secrets.AI_MEMORY_TOKEN }}
+          path: ai-memory
+      - uses: actions/setup-node@v4
+        with: { node-version: "24", cache: npm }
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with: { name: burndown-results, path: burndown/results }
+      - name: Record Lab experiment
+        run: npx tsx scripts/burndown.ts record --in burndown/results --ai-memory ai-memory --evidence-url "$EVIDENCE_URL" ${{ env.DRY_RUN == 'true' && '--dry-run' || '' }}
+        env:
+          EVIDENCE_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RADAR_URL: ${{ vars.RADAR_URL }}
+          RADAR_AUTH_TOKEN: ${{ secrets.RADAR_AUTH_TOKEN }}
+      - name: Commit applied.json
+        if: env.DRY_RUN != 'true'
+        working-directory: ai-memory
+        run: |
+          git diff --quiet -- tech-radar/applied.json && exit 0
+          git config user.name "try-soon-burndown[bot]"
+          git config user.email "burndown-bot@users.noreply.github.com"
+          git add tech-radar/applied.json
+          git commit -m "tech-radar: burndown bot marks passed kickstarter as applied"
+          git push
