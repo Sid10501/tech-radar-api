@@ -334,7 +334,9 @@ A read-only [MCP](https://modelcontextprotocol.io) server so Claude Code, Codex 
 | `get_finding` | Full finding by id (filename): metadata, TL;DR, links, kickstarter, fit, implementation idea; `includeMarkdown` for the raw file. |
 | `read_note` | Read an allow-listed ai-memory note, or list them when called without a path. |
 
-Nothing writes to ai-memory, and note reads reuse the same allow-list and symlink guards as the research agent.
+`search_radar` and `list_findings` also take `hideWeak` (drop failed or verdict-less captures, which otherwise rank lower), `appliedOnly` (only what `applied.json` says you used; any `verdict`/`take` there is returned too) and `includeDuplicates` (by default each duplicate group shows once, with a `duplicates` count).
+
+Nothing writes to ai-memory, and note reads reuse the same allow-list and symlink guards as the research agent. Finding results are wrapped as untrusted content with known injection phrases redacted, because their text comes from third-party posts. Parsed findings are cached and rebuilt when a finding file or `applied.json` changes.
 
 ### Local (stdio)
 

@@ -11,7 +11,8 @@ export const DEFAULT_MAX_EXTERNAL_CHARS = 8_000;
 export function redactInjectionPatterns(raw: string): string {
   let s = raw;
   for (const re of INJECTION_PATTERNS) {
-    s = s.replace(re, "[REDACTED]");
+    // Patterns are declared without /g; redact every occurrence, not just the first.
+    s = s.replace(new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`), "[REDACTED]");
   }
   return s;
 }

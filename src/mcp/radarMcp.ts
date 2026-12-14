@@ -2,8 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { getAiMemoryDir, getFindingDetail, listFindings, type FindingSummary } from "../findings.js";
+import { getAiMemoryDir, getFindingDetail, getFindingsDir, listFindings, type FindingSummary } from "../findings.js";
+import { getAppliedMapPath, loadAppliedMap } from "../applied.js";
 import { readAiMemory } from "../tools/ai_memory.js";
+import { wrapAsUntrusted } from "../lib/untrustedContent.js";
 
 /**
  * "Ask my radar": a read-only MCP server over Tech Radar findings and ai-memory notes.
@@ -20,6 +22,106 @@ export interface RadarMcpOptions {
   beforeRead?: () => Promise<void>;
 }
 
+const UNTRUSTED_LABEL = "Tech Radar data. Finding text was captured from third-party social posts and web pages";
+const UNTRUSTED_MAX_CHARS = 200_000;
+/** Score multiplier for half-captured findings so they sink below solid ones. */
+const WEAK_PENALTY = 0.4;
+
+export interface AppliedInfo {
+  appliedAt: string;
+  link: string;
+  note?: string;
+  /** Optional fields Sid may add to applied.json: his own tried-it verdict and take. */
+  verdict?: string;
+  take?: string;
+}
+
+interface CorpusEntry {
+  finding: FindingSummary;
+  body: string;
+  duplicates: number;
+  weak: boolean;
+  applied: AppliedInfo | null;
+}
+
+interface Corpus {
+  signature: string;
+  entries: CorpusEntry[];
+}
+
+const corpusCache = new Map<string, Corpus>();
+
+/** A finding is "weak" when its capture failed or it never got a real verdict. */
+export function isWeakFinding(finding: FindingSummary): boolean {
+  const verdict = finding.verdict.trim().toLowerCase();
+  // quality.level "weak" is deliberately not used: it also flags solid finds with thin source evidence.
+  return finding.recommendedAction === "Retry" || verdict === "" || verdict === "unknown";
+}
+
+function corpusSignature(aiMemoryDir: string): string {
+  const dir = getFindingsDir(aiMemoryDir);
+  const parts: string[] = [];
+  try {
+    for (const file of fs.readdirSync(dir).sort()) {
+      if (!file.endsWith(".md")) continue;
+      const stat = fs.statSync(path.join(dir, file));
+      parts.push(`${file}:${stat.size}:${stat.mtimeMs}`);
+    }
+  } catch {
+    return "missing";
+  }
+  try {
+    const stat = fs.statSync(getAppliedMapPath(aiMemoryDir));
+    parts.push(`applied:${stat.size}:${stat.mtimeMs}`);
+  } catch { /* no applied.json */ }
+  return parts.join("|");
+}
+
+function loadAppliedInfo(aiMemoryDir: string): Record<string, AppliedInfo> {
+  const base = loadAppliedMap(aiMemoryDir);
+  let raw: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(fs.readFileSync(getAppliedMapPath(aiMemoryDir), "utf8"));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) raw = parsed;
+  } catch { /* loadAppliedMap already warned */ }
+  const out: Record<string, AppliedInfo> = {};
+  for (const [filename, entry] of Object.entries(base)) {
+    const extra = (raw[filename] ?? {}) as Record<string, unknown>;
+    out[filename] = {
+      ...entry,
+      ...(typeof extra["verdict"] === "string" && extra["verdict"] ? { verdict: extra["verdict"] } : {}),
+      ...(typeof extra["take"] === "string" && extra["take"] ? { take: extra["take"] } : {}),
+    };
+  }
+  return out;
+}
+
+/** Parsed findings + bodies, rebuilt only when a finding file or applied.json changes. */
+export function loadCorpus(aiMemoryDir: string): CorpusEntry[] {
+  const signature = corpusSignature(aiMemoryDir);
+  const cached = corpusCache.get(aiMemoryDir);
+  if (cached && cached.signature === signature) return cached.entries;
+  const applied = loadAppliedInfo(aiMemoryDir);
+  const entries = listFindings(aiMemoryDir).map((finding) => ({
+    finding,
+    body: readFindingBody(aiMemoryDir, finding),
+    duplicates: finding.diagnostics.duplicateGroup?.count ?? 1,
+    weak: isWeakFinding(finding),
+    applied: applied[finding.filename] ?? null,
+  }));
+  corpusCache.set(aiMemoryDir, { signature, entries });
+  return entries;
+}
+
+/** Keeps one finding per duplicate group (the canonical one) unless duplicates are requested. */
+function collapseDuplicates(entries: CorpusEntry[], includeDuplicates: boolean | undefined): CorpusEntry[] {
+  if (includeDuplicates) return entries;
+  return entries.filter(({ finding }) => {
+    const group = finding.diagnostics.duplicateGroup;
+    return !group || group.canonicalFindingId === finding.id;
+  });
+}
+
 interface SearchHit {
   kind: "finding" | "note";
   id: string;
@@ -29,6 +131,9 @@ interface SearchHit {
   saved?: string | null;
   targetProject?: string;
   verdict?: string;
+  weakCapture?: boolean;
+  duplicates?: number;
+  applied?: AppliedInfo | null;
 }
 
 export function tokenize(query: string): string[] {
@@ -97,13 +202,34 @@ function matchesFilter(value: string, filter: string | undefined): boolean {
   return value.toLowerCase().includes(filter.trim().toLowerCase());
 }
 
-function filterFindings(findings: FindingSummary[], filters: { project?: string; verdict?: string; tag?: string; since?: string }): FindingSummary[] {
-  return findings.filter((f) =>
+interface FindingFilters {
+  project?: string;
+  verdict?: string;
+  tag?: string;
+  since?: string;
+  hideWeak?: boolean;
+  appliedOnly?: boolean;
+  includeDuplicates?: boolean;
+}
+
+function filterEntries(entries: CorpusEntry[], filters: FindingFilters): CorpusEntry[] {
+  return collapseDuplicates(entries, filters.includeDuplicates).filter(({ finding: f, weak, applied }) =>
     matchesFilter(f.targetProject, filters.project)
     && matchesFilter(f.verdict, filters.verdict)
     && (!filters.tag?.trim() || f.tags.some((t) => matchesFilter(t, filters.tag)))
-    && (!filters.since || (f.saved ?? "") >= filters.since),
+    && (!filters.since || (f.saved ?? "") >= filters.since)
+    && (!filters.hideWeak || !weak)
+    && (!filters.appliedOnly || applied !== null),
   );
+}
+
+function compactEntry(entry: CorpusEntry) {
+  return {
+    ...compactFinding(entry.finding),
+    weakCapture: entry.weak,
+    ...(entry.duplicates > 1 ? { duplicates: entry.duplicates } : {}),
+    applied: entry.applied,
+  };
 }
 
 function compactFinding(f: FindingSummary) {
@@ -147,7 +273,7 @@ function readFindingBody(aiMemoryDir: string, finding: FindingSummary): string {
 
 export async function searchRadar(
   aiMemoryDir: string,
-  input: { query: string; scope?: "findings" | "notes" | "all"; project?: string; verdict?: string; limit?: number },
+  input: { query: string; scope?: "findings" | "notes" | "all"; project?: string; verdict?: string; limit?: number } & Pick<FindingFilters, "hideWeak" | "appliedOnly" | "includeDuplicates">,
 ): Promise<SearchHit[]> {
   const terms = tokenize(input.query);
   if (terms.length === 0) return [];
@@ -155,10 +281,12 @@ export async function searchRadar(
   const hits: SearchHit[] = [];
 
   if (scope !== "notes") {
-    for (const finding of filterFindings(listFindings(aiMemoryDir), input)) {
-      const body = readFindingBody(aiMemoryDir, finding);
-      const score = scoreFinding(finding, body, terms);
+    for (const entry of filterEntries(loadCorpus(aiMemoryDir), input)) {
+      const { finding, body } = entry;
+      let score = scoreFinding(finding, body, terms);
       if (score <= 0) continue;
+      if (entry.weak) score *= WEAK_PENALTY;
+      if (entry.applied) score *= 1.2;
       hits.push({
         kind: "finding",
         id: finding.id,
@@ -168,12 +296,15 @@ export async function searchRadar(
         saved: finding.saved,
         targetProject: finding.targetProject,
         verdict: finding.verdict,
+        weakCapture: entry.weak,
+        ...(entry.duplicates > 1 ? { duplicates: entry.duplicates } : {}),
+        applied: entry.applied,
       });
     }
   }
 
-  // Project/verdict filters only apply to findings; notes have neither.
-  if (scope !== "findings" && !input.project && !input.verdict) {
+  // Finding-only filters exclude notes, which have no project, verdict or applied state.
+  if (scope !== "findings" && !input.project && !input.verdict && !input.appliedOnly) {
     for (const rel of listNoteFiles(aiMemoryDir)) {
       let text: string;
       try {
@@ -195,6 +326,11 @@ function jsonResult(value: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] };
 }
 
+/** Finding text comes from third-party posts: mark it as data and redact known injection phrases. */
+function untrustedJsonResult(value: unknown) {
+  return { content: [{ type: "text" as const, text: wrapAsUntrusted(JSON.stringify(value, null, 2), { label: UNTRUSTED_LABEL, maxChars: UNTRUSTED_MAX_CHARS }) }] };
+}
+
 function errorResult(message: string) {
   return { content: [{ type: "text" as const, text: message }], isError: true };
 }
@@ -214,37 +350,43 @@ export function createRadarMcpServer(options: RadarMcpOptions = {}): McpServer {
 
   server.registerTool("search_radar", {
     title: "Search my radar",
-    description: "Keyword search across Tech Radar findings and ai-memory notes. Returns ranked hits with ids and snippets. Use get_finding / read_note on an id for full text.",
+    description: "Keyword search across Tech Radar findings and ai-memory notes. Returns ranked hits with ids and snippets; weakCapture hits had a failed or partial capture and rank lower, applied shows what Sid actually used. Use get_finding / read_note on an id for full text.",
     inputSchema: {
       query: z.string().min(1).max(200).describe("Keywords, e.g. 'mcp server postgres' or 'video transcription'"),
       scope: z.enum(["findings", "notes", "all"]).optional().describe("Default all"),
       project: z.string().max(80).optional().describe("Only findings whose target project contains this, e.g. StockBot"),
       verdict: z.string().max(80).optional().describe("Only findings whose verdict contains this, e.g. try-soon, skip, bookmark"),
       limit: z.number().int().min(1).max(50).optional().describe("Default 10"),
+      hideWeak: z.boolean().optional().describe("Hide findings whose capture failed or that have no verdict (default false; they are ranked lower anyway)"),
+      appliedOnly: z.boolean().optional().describe("Only findings Sid has actually used (applied.json)"),
+      includeDuplicates: z.boolean().optional().describe("Show every saved copy of the same tool instead of one per group (default false)"),
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, async (input) => {
     await prepare();
     const hits = await searchRadar(dir(), input);
-    return jsonResult({ query: input.query, count: hits.length, hits });
+    return untrustedJsonResult({ query: input.query, count: hits.length, hits });
   });
 
   server.registerTool("list_findings", {
     title: "List radar findings",
-    description: "Browse findings newest first, optionally filtered by target project, verdict, tag or saved date. Good for 'what is on my try-soon list for StockBot?'.",
+    description: "Browse findings newest first, optionally filtered by target project, verdict, tag, saved date or applied state. One result per duplicate group by default. Good for 'what is on my try-soon list for StockBot?'.",
     inputSchema: {
       project: z.string().max(80).optional(),
       verdict: z.string().max(80).optional().describe("e.g. try-soon, used-it, skip, bookmark"),
       tag: z.string().max(80).optional(),
       since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("YYYY-MM-DD, inclusive"),
       limit: z.number().int().min(1).max(100).optional().describe("Default 20"),
+      hideWeak: z.boolean().optional().describe("Hide findings whose capture failed or that have no verdict (default false; they are ranked lower anyway)"),
+      appliedOnly: z.boolean().optional().describe("Only findings Sid has actually used (applied.json)"),
+      includeDuplicates: z.boolean().optional().describe("Show every saved copy of the same tool instead of one per group (default false)"),
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, async (input) => {
     await prepare();
-    const matched = filterFindings(listFindings(dir()), input);
+    const matched = filterEntries(loadCorpus(dir()), input);
     const limit = input.limit ?? 20;
-    return jsonResult({ total: matched.length, findings: matched.slice(0, limit).map(compactFinding) });
+    return untrustedJsonResult({ total: matched.length, findings: matched.slice(0, limit).map(compactEntry) });
   });
 
   server.registerTool("get_finding", {
@@ -260,8 +402,11 @@ export function createRadarMcpServer(options: RadarMcpOptions = {}): McpServer {
     const detail = getFindingDetail(id, dir());
     if (!detail) return errorResult(`No finding with id ${id}. Use search_radar or list_findings to find ids.`);
     const s = detail.sections;
-    return jsonResult({
-      ...compactFinding(detail.finding),
+    const entry = loadCorpus(dir()).find((candidate) => candidate.finding.filename === detail.finding.filename);
+    const group = detail.finding.diagnostics.duplicateGroup;
+    return untrustedJsonResult({
+      ...(entry ? compactEntry(entry) : compactFinding(detail.finding)),
+      ...(group && group.canonicalFindingId !== detail.finding.id ? { duplicateOf: group.canonicalFindingId } : {}),
       quality: detail.finding.quality,
       sections: {
         tldr: s.tldr,
