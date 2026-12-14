@@ -919,6 +919,18 @@ def extract_pdf_text(path: Path) -> tuple[str | None, str | None]:
 # --- Whisper transcription ---------------------------------------------------
 
 def transcribe(audio_path: Path) -> tuple[str | None, list[dict], str | None]:
+    # A silent video is usable visual evidence, not a Whisper decoder failure.
+    if shutil.which("ffprobe"):
+        try:
+            probe = subprocess.run([
+                "ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+                "stream=index", "-of", "json", str(audio_path),
+            ], capture_output=True, text=True, timeout=10)
+            streams = json.loads(probe.stdout).get("streams") if probe.returncode == 0 else None
+            if streams == []:
+                return None, [], "no audio stream: transcription skipped"
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass  # Unknown stream state: let the existing decoder report its result.
     try:
         from faster_whisper import WhisperModel  # type: ignore
     except ImportError as e:

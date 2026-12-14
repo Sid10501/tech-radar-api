@@ -61,6 +61,21 @@ Add this to Sid's shared rubric.
 `;
 
 describe("parseFindingMarkdown()", () => {
+  it.each([false, true])('keeps video model observations separate from OCR and transcript, OCR=%s', (ocr) => {
+    const markdown = SAMPLE_FINDING.replace('It helps save tokens and make better architecture decisions.', '(no transcript available)')
+      .replace('Token usage down\nsmallest useful diff', ocr ? 'Visible OCR' : '(no on-screen text available)')
+      .replace('## What it actually is', 'Video visual reading:\n- completed; 1 frame.\n> 1.000s: A visible button\n\n## What it actually is');
+    const evidence = parseFindingMarkdown('visual.md', markdown).evidence;
+    expect(evidence.transcript).toBe(false);
+    expect(evidence.ocr).toBe(ocr);
+    expect(evidence.visualReading).toBe(true);
+  });
+  it('does not count a disabled visual reader as captured evidence', () => {
+    const markdown = SAMPLE_FINDING.replace('It helps save tokens and make better architecture decisions.', '(no transcript available)')
+      .replace('Token usage down\nsmallest useful diff', '(no on-screen text available)')
+      .replace('## What it actually is', 'Video visual reading:\n- disabled; 0 frames.\n\n## What it actually is');
+    expect(parseFindingMarkdown('disabled.md', markdown).evidence).toMatchObject({ transcript: false, ocr: false, visualReading: false });
+  });
   it("extracts dashboard metadata, evidence flags, and quality from a finding", () => {
     const finding = parseFindingMarkdown("20260615-video-by-shawnchee.md", SAMPLE_FINDING);
 

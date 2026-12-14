@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { videoReadingText } from './videoReading.js';
 import { z } from "zod";
 import type { ExtractResult } from "./extract.js";
 import { wrapAsUntrusted } from "./lib/untrustedContent.js";
@@ -58,7 +59,7 @@ export async function classifySocialVideo(
   fallback: SocialVideoModelClassifier = classifyWithRouterModel,
 ): Promise<SocialVideoClassification> {
   if (intent !== "auto") return { category: intent, confidence: 1, reasons: [`explicit ${intent} intent`] };
-  const combined = [extract.title, extract.caption, extract.transcript, extract.visual_text, ...(extract.hashtags ?? [])]
+  const combined = [extract.title, extract.caption, extract.transcript, extract.visual_text, videoReadingText(extract), ...(extract.hashtags ?? [])]
     .filter(Boolean)
     .join("\n");
   const finance = FINANCE_SIGNALS.reduce((score, signal) => score + Number(signal.test(combined)), 0);
@@ -103,6 +104,7 @@ async function classifyWithRouterModel(extract: ExtractResult): Promise<SocialVi
       role: "user",
       content: JSON.stringify({
         allowedCategories: ["technology", "finance", "mixed", "other", "needs_review"],
+        visualObservations: wrapOptional(videoReadingText(extract), 'sampled video model observations, not verified claims', 6_000),
         title: extract.title_for_llm ?? wrapOptional(extract.title, "source title", 1_000),
         caption: extract.caption_for_llm ?? wrapOptional(extract.caption, "source caption", 8_000),
         transcript: extract.transcript_for_llm ?? wrapOptional(extract.transcript, "source transcript", 8_000),

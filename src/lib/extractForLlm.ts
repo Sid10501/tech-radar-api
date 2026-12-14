@@ -3,6 +3,7 @@ import type { ExtractResult } from "../extract.js";
 import { buildWorkflowAuditBlock, linkedArtifactsForExtract } from "./linkedArtifacts.js";
 import { wrapAsUntrusted } from "./untrustedContent.js";
 import { visualEvidence } from "../videoEvidence.js";
+import { videoReadingText } from '../videoReading.js';
 
 /** Prefer pipeline `*_for_llm` fields; otherwise wrap raw extractor text. */
 export function llmCaptionBlock(extract: ExtractResult): string {
@@ -138,6 +139,11 @@ export function buildResearchUserMessage(extract: ExtractResult): string {
   }
   if (visualText) {
     parts.push("", "On-screen text / OCR:", visualText);
+  }
+  const videoReading = videoReadingText(extract);
+  if (videoReading) {
+    parts.push('', 'Video visual reading (model observations of sampled frames; not independently verified capabilities):',
+      wrapAsUntrusted(videoReading, { label: 'timestamped video visual observations', maxChars: 12_000 }));
   }
   if (extract.extraction_warnings?.length) {
     parts.push("", "Capture limitations:",

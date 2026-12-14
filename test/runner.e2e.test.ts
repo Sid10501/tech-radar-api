@@ -38,6 +38,8 @@ describe("runPipeline()", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.doUnmock('../src/visionOcr.js');
     fs.rmSync(bareDir, { recursive: true, force: true });
     fs.rmSync(workDir, { recursive: true, force: true });
   });
@@ -46,7 +48,15 @@ describe("runPipeline()", () => {
     { name: "complete source", capture: undefined, status: "processed" },
     { name: "incomplete carousel", capture: { kind: "enumerated", slides: [{ index: 1, status: "ocr", text: "Cover" }, { index: 2, status: "skipped", text: null }] }, status: "needs_review" },
     { name: "regressed retry", capture: undefined, status: "needs_review", preserve: true },
-  ])("runs end-to-end for $name", async ({ capture, status, preserve }) => {
+    { name: "frame-only video", capture: undefined, status: "processed", video: true },
+    { name: "disabled reader retains OCR fallback", capture: undefined, status: "processed", video: true, disabled: true },
+    { name: "unreadable frame-only video", capture: undefined, status: "skipped", video: true, unreadable: true },
+  ])("runs end-to-end for $name", async ({ capture, status, preserve, video, disabled, unreadable }) => {
+    if (video) { vi.stubEnv('ANTHROPIC_API_KEY', 'test'); vi.stubEnv('VIDEO_READING_ENABLED', '1'); }
+    if (disabled) {
+      vi.stubEnv('VIDEO_READING_ENABLED', '0');
+      vi.doMock('../src/visionOcr.js', () => ({ extractTextWithVision: async () => ({ text: 'Repaired OCR https://github.com/colinhacks/zod', warning: null }) }));
+    }
     const sourceUrl = "https://www.youtube.com/shorts/dQw4w9WgXcQ";
     const canonical = "# Reviewed\n\n**Source:** youtube · [Author](https://www.youtube.com/shorts/dQw4w9WgXcQ)\n\n## Source coverage\n\nOCR returned text for 2 of 2 listed media items.";
     const indexPath = "tech-radar/INDEX.md";
@@ -66,12 +76,17 @@ describe("runPipeline()", () => {
       extract: vi.fn(async (_url: string, options: { outDir?: string }) => {
         extractionOutDir = options.outDir!;
         fs.writeFileSync(path.join(extractionOutDir, "frame.jpg"), "temporary frame");
+        if (video) {
+          fs.writeFileSync(path.join(extractionOutDir, 'frame.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=', 'base64'));
+          return { ...extractFixture, status: 'partial', caption: disabled ? 'Zod schema validator' : null, transcript: null, visual_text: null, media_assets: [{ type: 'screenshot', source: 'video-frame', path: path.join(extractionOutDir, 'frame.png'), timestamp_ms: 5000 }] };
+        }
         return { ...extractFixture, instagram_capture: capture };
       }),
       ExtractError: class ExtractError extends Error {},
     }));
 
     const mockCreate = vi.fn();
+    if (video && !disabled) mockCreate.mockResolvedValueOnce({ content: [{ type: 'text', text: JSON.stringify({ observations: [{ frame: 0, text: unreadable ? null : 'Zod schema library https://github.com/colinhacks/zod' }] }) }], stop_reason: 'end_turn', usage: { input_tokens: 500, output_tokens: 100 } });
 
     // Research agent: tool call then final answer
     mockCreate.mockResolvedValueOnce({
@@ -159,12 +174,19 @@ describe("runPipeline()", () => {
       );
 
       expect(runId).toBeTruthy();
+      if (unreadable) {
+        expect(findingPath).toBe('');
+        expect(getRun(runId)?.status).toBe('skipped');
+        expect(mockCreate).toHaveBeenCalledTimes(1);
+        return;
+      }
       expect(findingPath).toContain("tech-radar/findings/");
       expect(findingPath).toMatch(/\.md$/);
 
       const run = getRun(runId);
       expect(run).toBeDefined();
       expect(run?.status).toBe(status);
+      if (video) expect(run?.videoReading?.status).toBe(disabled ? 'disabled' : 'completed');
       if (capture) {
         expect(registerPipelineRun(run!.url, { force: true }).status).toBe("pending");
       }
@@ -175,6 +197,12 @@ describe("runPipeline()", () => {
       const fullFindingPath = path.join(localDir, findingPath);
       expect(fs.existsSync(fullFindingPath)).toBe(true);
       const findingContent = fs.readFileSync(fullFindingPath, "utf8");
+      if (disabled) expect(findingContent).toContain('Repaired OCR');
+      if (video && !disabled) {
+        expect(findingContent).toContain('Video visual reading');
+        expect(findingContent).toContain('5.000s');
+        expect(findingContent).toContain('https://github.com/colinhacks/zod');
+      }
       const inbox = fs.readFileSync(path.join(localDir, "tech-radar", "INBOX.md"), "utf8");
       if (preserve) {
         expect(findingContent).toBe(canonical);
@@ -191,6 +219,30 @@ describe("runPipeline()", () => {
       expect(fs.existsSync(extractionOutDir)).toBe(false);
 
     } finally {
+      fs.rmSync(localDir, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves finance-only handoff without invoking the video reader', async () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'test');
+    const fixture = JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, 'extract_youtube.json'), 'utf8'));
+    vi.doMock('../src/extract.js', () => ({ extract: async () => ({ ...fixture, visual_text: '$NVDA', media_assets: [{ type: 'screenshot', source: 'video-frame', path: '/tmp/nonexistent-frame.png' }] }) }));
+    vi.doMock('../src/linkEnrichment.js', () => ({ enrichLinksFromExtract: async () => ({ confirmed: {}, candidates: [], warnings: [], github: null }) }));
+    vi.doMock('../src/stockbotClient.js', () => ({ StockBotClient: class {
+      async submitVideoEvidence(evidence: any) {
+        expect(evidence.extraction.methods).not.toContain('video_visual_reading');
+        expect(evidence.extraction.warnings.join(' ')).not.toContain('Video visual reading');
+        return { analysisId: 'finance-only', status: 'pending', deduplicated: false };
+      }
+    } }));
+    const localDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-finance-only-'));
+    try {
+      const { runPipeline, getRun } = await import('../src/runner.js');
+      const { runId } = await runPipeline('https://www.instagram.com/reel/finance-only-visual/', { remoteUrl: bareDir, localDir, intent: 'finance' });
+      expect(getRun(runId)).toMatchObject({ status: 'downstream_pending', downstreamAnalysisId: 'finance-only' });
+      expect(getRun(runId)?.videoReading).toBeUndefined();
+    } finally {
+      vi.doUnmock('../src/linkEnrichment.js'); vi.doUnmock('../src/stockbotClient.js');
       fs.rmSync(localDir, { recursive: true, force: true });
     }
   });

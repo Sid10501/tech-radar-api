@@ -154,6 +154,7 @@ function sourceTexts(extract: ExtractResult): Array<[TextSource, string]> {
     ["caption", extract.caption],
     ["transcript", extract.transcript],
     ["visual_text", extract.visual_text],
+    ["visual_text", extract.video_reading?.observations.map(item => item.text).join('\n')],
     ["source_url", extract.url],
     ...(extract.source_links ?? []).map((url) => ["source_url", url] as [TextSource, string]),
   ];

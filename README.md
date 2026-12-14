@@ -266,7 +266,7 @@ curl -X POST "https://api.telegram.org/bot<TOKEN>/setWebhook" \
 
 Bot commands: send or caption any public URL, `/stock <url>` for finance, `/tech <url>` for technology, `/status`, `/list`, `/help`. Owner-supplied videos are limited to 20 MB. Public URL media is limited to 30 minutes, and finance evidence contains at most ten securities.
 
-Uploaded media is owner-authorized, saved under a generated filename with mode `0600`, processed locally by Whisper/OCR without a network or `file://` bypass, and never forwarded to StockBot. Media, frames, OCR outputs, and sidecars are deleted after enrichment and handoff on success or failure. The StockBot owner dashboard is the upload UI; Tech Radar intentionally does not add a second dashboard upload surface.
+Uploaded media is owner-authorized, saved under a generated filename with mode `0600`, and processed locally by Whisper/OCR without a network or `file://` bypass. For technology/auto intake, up to eight sampled frames are also sent to the existing Anthropic provider for visual reading. Video files are never forwarded to StockBot. Media, frames, OCR outputs, and sidecars are deleted after enrichment and handoff on success or failure. The StockBot owner dashboard is the upload UI; Tech Radar intentionally does not add a second dashboard upload surface.
 
 ---
 
@@ -388,3 +388,14 @@ Set `YOUTUBE_VISUAL_ENABLED=1` to enable bounded YouTube visual acquisition; cap
 Open a finding and choose **Copy build prompt**. Paste it into your coding assistant to start an interview about the intended user, outcome and constraints. The brief supports adding to an existing repository and exploring a standalone idea. It carries the finding link, bounded source excerpts and any recorded slide coverage. Copying from the unlocked dashboard includes private fit and implementation notes. The assistant should select tools available in its environment, agree on scope, verify the result and obtain deployment approval. After publication approval, link the outcome through the applied record or public Lab brief and check the portfolio and RSS consumers.
 
 Use the unlocked **Recovery queue** filter to review incomplete captures across the archive. The review shows the recorded evidence channels and slide measurements when available. New reports retain up to 16,000 characters per long transcript and aggregate OCR channel in the owner view. Public finding detail continues to use excerpts. A listed slide with text can still contain OCR errors; use its source link to verify exact tool names.
+
+
+### Video visual reading
+
+Technology and auto video intake now reads the existing time-distributed frames even when OCR returns nonempty text. The reader uses the existing `ANTHROPIC_API_KEY` and `claude-sonnet-4-6`; it does not depend on the optional OpenAI OCR account. Pure finance intake keeps its existing OCR repair path.
+
+The limits are fixed: eight sampled PNG images, 2 MiB per image and 16 MiB total, 2400 output tokens, a 45-second request timeout and no retries. Files must belong to the managed extraction directory. Set `VIDEO_READING_ENABLED=0` and redeploy to disable the extra request. No additional runtime dependency is required.
+
+Original transcript and OCR are preserved. Separate model observations carry source frame timestamps and are passed as untrusted evidence into link enrichment, routing, research and the saved finding. They can identify a repository or describe a demonstrated interface; they do not verify advertised capabilities. Runs retain `videoReading` with status, frame counts, timestamps, model, token usage when returned, and elapsed time. Missing credentials, invalid output, timeouts and unreadable frames produce explicit warnings and retain the available text evidence. Frames with no extracted text can reach the reader; confirmed silent files skip Whisper.
+
+The feature adds one paid Anthropic request per eligible video. Actual usage is recorded rather than represented as free. The eight-frame budget can miss short screens; the earlier 82-image claude-video reader comparison is not a score for this implementation.
