@@ -18,6 +18,10 @@ on:
         description: "Plan and execute, but do not write to the Lab or applied.json"
         type: boolean
         default: true
+      batch:
+        description: "How many runnable findings to test in this run (backlog catch-up, max 10)"
+        type: number
+        default: 1
 
 permissions: {}
 
@@ -48,6 +52,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           RADAR_URL: ${{ vars.RADAR_URL }}
           RADAR_AUTH_TOKEN: ${{ secrets.RADAR_AUTH_TOKEN }}
+          BURNDOWN_BATCH: ${{ inputs.batch || 1 }}
       - uses: actions/upload-artifact@v4
         with: { name: burndown-plan, path: burndown/plan }
 
@@ -56,7 +61,7 @@ jobs:
     needs: plan
     runs-on: ubuntu-latest
     permissions: {}
-    timeout-minutes: 50
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }

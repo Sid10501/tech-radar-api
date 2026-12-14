@@ -8,7 +8,8 @@
  *                                          write the Lab experiment; passes go to applied.json
  *
  * Env: ANTHROPIC_API_KEY (plan), RADAR_URL + RADAR_AUTH_TOKEN (plan, record),
- * BURNDOWN_MODEL (optional), BURNDOWN_MAX_PLANS (optional, default 3).
+ * BURNDOWN_MODEL (optional), BURNDOWN_BATCH (runnable findings per run, default 1),
+ * BURNDOWN_MAX_PLANS (candidates Claude may plan per run, default 3 x batch).
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -44,24 +45,26 @@ async function plan() {
   const skip = new Set([...Object.keys(loadAppliedMap(aiMemory)), ...attemptedFindingIds(snapshot)]);
   const candidates = listBurndownCandidates(aiMemory, skip);
   console.log(`${candidates.length} #try-soon findings with a kickstarter remain in the queue`);
-  const unrunnable: BurndownPlan[] = [];
-  const maxPlans = Number(process.env["BURNDOWN_MAX_PLANS"] ?? 3);
+  const batch = Math.max(1, Math.min(10, Number(process.env["BURNDOWN_BATCH"] || 1)));
+  const maxPlans = Number(process.env["BURNDOWN_MAX_PLANS"] || batch * 3);
+  const plans: BurndownPlan[] = [];
+  let runnable = 0;
   for (const candidate of candidates.slice(0, maxPlans)) {
-    const planned = await planExperiment(candidate);
-    console.log(`${candidate.filename}: ${planned.plan.runnable ? "runnable" : `skipped (${planned.plan.skipReason})`}`);
-    if (!planned.plan.runnable) { unrunnable.push(planned); continue; }
-    writeJson(path.join(out, "plan.json"), planned);
-    break;
+    if (runnable >= batch) break;
+    let planned: BurndownPlan;
+    try { planned = await planExperiment(candidate); }
+    catch (error) { console.warn(`${candidate.filename}: planning failed (${error instanceof Error ? error.message : error}); left in queue`); continue; }
+    console.log(`${candidate.filename}: ${planned.plan.runnable ? "runnable" : `unrunnable (${planned.plan.skipReason})`}`);
+    plans.push(planned);
+    if (planned.plan.runnable) runnable += 1;
   }
-  writeJson(path.join(out, "unrunnable.json"), unrunnable);
-  if (!fs.existsSync(path.join(out, "plan.json"))) console.log("No runnable plan this week");
+  writeJson(path.join(out, "plans.json"), plans);
+  console.log(`${runnable} runnable and ${plans.length - runnable} unrunnable plans`);
 }
 
 function execute() {
   const input = required("in"); const out = required("out");
-  const planFile = path.join(input, "plan.json");
-  const plans: BurndownPlan[] = (readJson(path.join(input, "unrunnable.json")) as unknown[]).map(value => BurndownPlanSchema.parse(value));
-  if (fs.existsSync(planFile)) plans.unshift(BurndownPlanSchema.parse(readJson(planFile)));
+  const plans = (readJson(path.join(input, "plans.json")) as unknown[]).map(value => BurndownPlanSchema.parse(value));
   const results: BurndownResult[] = [];
   for (const planned of plans) {
     const result = executePlan(planned);

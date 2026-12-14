@@ -2,11 +2,11 @@
 
 A weekly GitHub Actions job (`.github/workflows/try-soon-burndown.yml`, Sundays 14:00 UTC) that works through the `#try-soon` backlog one finding at a time.
 
-1. **plan** picks the next finding: plain `#try-soon` verdict, a Kickstarter guide, not in `applied.json`, not dismissed and without a finished Lab experiment. Kickstarters with concrete commands go first, then the oldest. Claude turns the kickstarter into a smoke-test plan (steps plus one check command). If it needs an account, key, hardware or a GUI, the plan is marked unrunnable and the next candidate is tried (up to `BURNDOWN_MAX_PLANS`, default 3).
+1. **plan** picks the next finding: plain `#try-soon` verdict, a Kickstarter guide, not in `applied.json`, not dismissed and without a finished Lab experiment. Kickstarters with concrete commands go first, then the oldest. Claude turns the kickstarter into a smoke-test plan (steps plus one check command). If it needs an account, key, hardware or a GUI, the plan is marked unrunnable and the next candidate is tried (up to `BURNDOWN_MAX_PLANS`, default 3 per runnable finding wanted). A planning error leaves the finding in the queue.
 2. **execute** runs the plan in a fresh `git init` directory with a scrubbed environment, 10 minutes per step and 40 minutes in total. This job has no secrets, no token permissions and no npm cache, because the commands come from finding text.
 3. **record** saves a `Try` review, creates or reuses the finding's Lab experiment and completes it as `passed`, `failed` or `inconclusive` (unrunnable), with the Actions run URL as evidence. Passes are added to `ai-memory/tech-radar/applied.json` with a `[burndown bot]` note. An existing human entry is never overwritten.
 
-Run it by hand from the Actions tab. Manual runs default to a dry run, which plans and executes but writes nothing.
+Run it by hand from the Actions tab. Manual runs default to a dry run, which plans and executes but writes nothing. Set **batch** (up to 10) to work through the backlog faster; each finding still gets its own 40 minute budget.
 
 ## Setup
 
