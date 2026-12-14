@@ -3,7 +3,7 @@ import { readStillFailing, type FailureReason } from "./failedRuns.js";
 import Fastify, { type FastifyReply } from "fastify";
 import multipart from "@fastify/multipart";
 import fs from "node:fs";
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import os from "node:os";
@@ -30,6 +30,8 @@ import { AiMemoryRepo, setupSshKey, withAiMemoryRepoMutation } from "./git.js";
 import { canonicalizeSocialUrl, type SocialVideoIntent } from "./socialVideoRouting.js";
 import { StockBotEventDeduper, verifyStockBotCallback } from "./stockbotCallback.js";
 import { verifyUploadToken, type UploadClaims } from "./uploadAuthorization.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { createRadarMcpServer } from "./mcp/radarMcp.js";
 
 const SECURITY_HEADERS = {
   "Content-Security-Policy":
@@ -110,6 +112,19 @@ function isOwnerAuthorized(request: any): boolean {
   const bearer = request.headers["authorization"]?.replace(/^Bearer\s+/i, "");
   const cookie = getCookieValue(request.headers["cookie"], "auth_token");
   return bearer === authToken || cookie === authToken;
+}
+
+/** /mcp accepts a dedicated MCP_TOKEN (safe to paste into agent configs) or the owner AUTH_TOKEN. Never open without one. */
+function isMcpAuthorized(request: any): boolean {
+  const bearer = String(request.headers["authorization"] ?? "").replace(/^Bearer\s+/i, "");
+  if (!bearer) return false;
+  const matches = (secret: string | undefined) => {
+    if (!secret?.trim()) return false;
+    const a = Buffer.from(bearer);
+    const b = Buffer.from(secret);
+    return a.length === b.length && timingSafeEqual(a, b);
+  };
+  return matches(process.env["MCP_TOKEN"]) || matches(process.env["AUTH_TOKEN"]);
 }
 
 function authMiddleware(request: any, reply: any, done: () => void): void {
@@ -285,6 +300,32 @@ export function buildServer(dependencies: { callbackEvents?: EventReservationSto
   const labStore = dependencies.labStore ?? new LabStore(process.env["LAB_STATE_DIR"]?.trim() || path.join(process.env["RUN_STATE_DIR"] ?? os.tmpdir(), "lab"));
   registerLabRoutes(app, labStore, isOwnerAuthorized, dependencies.captureDiscussion,
     async id => { await ensureAiMemoryCheckout(); const detail = getFindingDetail(id); return detail ? { title: detail.finding.title, summary: detail.finding.summary } : null; });
+
+  // "Ask my radar" MCP endpoint (Streamable HTTP, stateless: one server + transport per request).
+  app.post("/mcp", async (request, reply) => {
+    if (!isMcpAuthorized(request)) return reply.code(401).send({ error: "Unauthorized" });
+    const server = createRadarMcpServer({ beforeRead: ensureAiMemoryCheckout });
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    reply.hijack();
+    reply.raw.on("close", () => {
+      void transport.close();
+      void server.close();
+    });
+    try {
+      await server.connect(transport);
+      await transport.handleRequest(request.raw, reply.raw, request.body);
+    } catch (error) {
+      request.log.error({ err: error }, "mcp request failed");
+      if (!reply.raw.headersSent) {
+        reply.raw.writeHead(500, { "Content-Type": "application/json" });
+        reply.raw.end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32603, message: "Internal server error" }, id: null }));
+      }
+    }
+  });
+  const mcpMethodNotAllowed = async (_request: unknown, reply: FastifyReply) =>
+    reply.code(405).header("Allow", "POST").send({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed (stateless server)" }, id: null });
+  app.get("/mcp", mcpMethodNotAllowed);
+  app.delete("/mcp", mcpMethodNotAllowed);
 
   app.get("/healthz", async () => {
     return { ok: true };
