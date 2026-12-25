@@ -1,0 +1,49 @@
+# Research inbox
+
+Open **Research inbox** at `/lab#inbox` after deploying the API. Use one writer with `AUTH_TOKEN`, persistent `LAB_STATE_DIR` storage outside the archive and HTTPS. Every integration starts off. You can enable any one independently.
+
+Radar groups short previews by matching specific phrases to seven example experiments. It shows the matching words and favors repeated topics across sources. Multiple reports may repeat the same claim. Read the original issue or post before relying on it. Unmatched issues remain available to browse.
+
+For example, a guide about client quotes and another about invoices can suggest one test. Price five fictional jobs by hand and with a calculator. Compare totals, elapsed time and missing prices. Treat any invented charge as a failure.
+
+**Review question in planner** copies only the suggested question into an editable field. You control whether to request a [paid draft](idea-automation.md). The regular daily idea agent continues to select only eligible archive findings. Inbox entries never trigger model calls, code execution, Git commits or public articles.
+
+## 1. Read selected newsletters
+
+Use a standalone Google Apps Script owned by the mailbox owner. Radar never needs a Google access token. The Gmail read-only permission covers the whole mailbox. The script limits what it reads by query and exact mailbox checks. Review its source and keep the project private.
+
+1. Pick a small list of exact newsletter mailboxes. Prefer dedicated newsletter senders over addresses that also deliver account or billing notices. Use all actual sending aliases. A single mailbox may send several editions.
+2. Set `NEWSLETTER_SENDERS` (comma-separated) and a separate high-entropy `NEWSLETTER_TOKEN` on the API. Generate a random secret of at least 32 printable non-space ASCII characters. Never use the owner password. Restart the API.
+3. In [Google Apps Script](https://script.google.com/home/start), create a standalone project. In Project Settings, show the manifest file. Replace the contents of [Code.gs](../../integrations/newsletters/Code.gs) and [appsscript.json](../../integrations/newsletters/appsscript.json) in the project with the versions from this repository. The manifest enables Gmail API v1. If using a standard Google Cloud project, enable Gmail API in that project as well.
+4. In Script Properties, add `NEWSLETTER_SENDERS`, `NEWSLETTER_TOKEN` and `RADAR_URL` (your own HTTPS service origin, without a path). Keep secrets out of the code. The server allowlist must include the script's senders.
+5. Run `previewNewsletters` and authorize the script. Check the match counts in sender order in the execution log. This step reads sender metadata only and sends nothing to Radar.
+6. Run `syncNewsletters` once. Check the private inbox, then add a daily time-driven trigger for that function if the results are useful. For a second mailbox, repeat with a separate private project under that account and its own subset of senders. For a single owner, configure the same dedicated ingestion secret on both.
+7. To stop, remove the trigger and revoke script access. Unset the API token and restart the service to disable all ingestion. Rotate the token in both places if it leaks.
+
+Each sync checks up to 100 candidates from the last seven days, selects up to 50 usable previews and submits batches of 20 or fewer. The script requests no message bodies, recipients, attachments or raw MIME. The POST contains sender, timestamp, subject and short Gmail snippet. It does not mark mail read. Sender matching is a filter, not proof of authorship. Snippets may contain personal prose despite filtering. Radar never follows embedded newsletter links.
+
+`POST /api/intake/newsletters` uses the dedicated bearer token. HTTP 202 acknowledges the batch without revealing which issues were accepted. Same sender, normalized headline and UTC date count as one issue. Dismissal applies in Radar only. Repeated syncs skip dismissed items until expiry.
+
+## 2. Search public X posts
+
+Obtain an X developer app token with access to [recent search](https://docs.x.com/x-api/posts/recent-search/introduction). Check current pricing and account limits first. Set `X_BEARER_TOKEN` and choose a mode.
+
+| Mode | What happens |
+| --- | --- |
+| `X_RESEARCH_MODE=off` | No X requests |
+| `manual` | Enter a topic in the owner inbox and press **Search X once** |
+| `daily` | Rotate through `X_RESEARCH_TOPICS`, one topic per UTC day, checking at startup and hourly |
+
+Use up to 30 comma-separated topics, for example `AI invoicing,video captions,coding agent`. Each topic is one to six words with a total length of 2–60 characters. Optional `X_RESEARCH_HANDLES` narrows the search to up to ten accounts. Only configured topics or words you enter go to X. Never enter confidential text.
+
+One request per UTC day is shared between manual and scheduled searches. Errors consume the slot. The app checks up to ten recent English posts, skips reposts, filters for practical cues and keeps up to three leads with links back to X. The request limit is independent of X's per-result billing. No posting, liking or direct messages.
+
+## 3. Optional private Telegram digest
+
+Use a private chat with the bot. Set `TELEGRAM_BOT_TOKEN`, matching positive `TELEGRAM_CHAT_ID` and `TELEGRAM_USER_ID`, `RADAR_URL` (HTTPS origin) and `SOURCE_DIGEST_HOUR_UTC` (0–23). Restart the service. Leave the hour unset to disable digests.
+
+The service checks hourly, starting on launch. At or after the chosen hour it can make one attempt per UTC day if there are new matches. A successful digest covers the current batch and sends up to three locally written questions. Repeated questions wait seven days. The button opens the authenticated Lab. The digest omits message text, senders, post text, handles and search terms.
+
+## Private storage
+
+The inbox stores up to 300 entries under `LAB_STATE_DIR/inbox`. Entries expire 14 days after their source date. Expired items are hidden on read, then removed from disk during the next update or hourly sweep while the service runs. The store includes short text, sender domains or public authors, post links, the latest search status, and hashes for deduplication and delivery. Protect the volume and any backups. Clearing it also clears daily reservations and dismissal history.

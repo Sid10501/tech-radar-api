@@ -76,7 +76,7 @@ async function showIdeas(){
     }
   }catch(error){form.hidden=true;info.textContent=error.message}
 }
-el('ideas').ontoggle=()=>{if(el('ideas').open)showIdeas()};
+el('ideas').ontoggle=()=>{if(el('ideas').open&&!el('ideas').dataset.loaded)showIdeas();delete el('ideas').dataset.loaded};
 el('ideaRefresh').onclick=showIdeas;
 el('ideaForm').onsubmit=async event=>{
   event.preventDefault();
