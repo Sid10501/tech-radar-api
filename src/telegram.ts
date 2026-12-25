@@ -5,15 +5,20 @@ import { createHash } from "node:crypto";
 import {
   runPipeline,
   listRuns,
+  findRunByUrl,
   DuplicateRunError,
   runMediaPipeline,
   type PipelinePromise,
   type Run,
   type SocialVideoOrigin,
 } from "./runner.js";
-import type { SocialVideoIntent } from "./socialVideoRouting.js";
+import { canonicalizeSocialUrl, type SocialVideoIntent } from "./socialVideoRouting.js";
+import { isAllowedPublicHttpUrl } from "./urlSafety.js";
+import { hasRedactedUrlCredentials, redactUrlSecrets } from "./urlPrivacy.js";
 
 const URL_RE = /https?:\/\/[^\s]+/;
+const MAX_BATCH_SIZE = 5;
+const BATCH_HELP = "Preview with `/batch <url> <url>`. To queue, send `/batch run` with the URLs again. Separate up to five public URLs with spaces or new lines.";
 const MAX_TELEGRAM_FILE_BYTES = 20 * 1024 * 1024;
 
 interface TelegramFile {
@@ -97,11 +102,30 @@ export async function handleTelegramUpdate(update: Record<string, unknown>, deps
       "🔭 *Tech Radar Bot*",
       "",
       "Send or caption a public URL. Use `/stock <url>` or `/tech <url>` to override routing.",
+      BATCH_HELP,
       "Upload an owner-supplied video up to 20 MB when a public link is inaccessible.",
       "",
       "Commands: `/status`, `/list`, `/retry <url>`, `/help`",
     ].join("\n"));
     return;
+  }
+
+  const batch = intake.text.match(/^\/batch(?:@\w+)?(?:\s|$)/i);
+  if (batch) {
+    // A group allowlist alone grants every member access. For batches, require
+    // the configured owner user in groups, or an authorized private chat.
+    if (!process.env["TELEGRAM_USER_ID"] && (chatId < 0 || (message.from && message.from.id !== chatId))) {
+      return send(chatId, "⛔ Unauthorized.");
+    }
+    return handleBatch(intake.text.slice(batch[0].length).trim(), message, chatId, send, deps.runPipeline ?? runPipeline);
+  }
+
+  // A mistyped batch must never fall through to ordinary single-link intake.
+  if (/^\/batch/i.test(intake.text)) return send(chatId, "Nothing queued. " + BATCH_HELP);
+
+  const media = telegramMedia(message);
+  if (!media && (intake.text.match(/https?:\/\/[^\s]+/gi)?.length ?? 0) > 1) {
+    return send(chatId, "Nothing queued. Send one link at a time for routing overrides or retries. " + BATCH_HELP);
   }
 
   if (intake.text.startsWith("/retry")) {
@@ -140,7 +164,6 @@ export async function handleTelegramUpdate(update: Record<string, unknown>, deps
     return;
   }
 
-  const media = telegramMedia(message);
   if (media) {
     let mediaPath: string | undefined;
     try {
@@ -189,6 +212,78 @@ export async function handleTelegramUpdate(update: Record<string, unknown>, deps
   }
 
   send(chatId, "Send a public URL, or upload the owner-supplied video (max 20 MB) if the post is private/inaccessible.");
+}
+
+async function batchKey(raw: string): Promise<string | null> {
+  if (!/^https?:\/\//i.test(raw) || /[\\<>]/.test(raw)) return null;
+  try {
+    const url = new URL(raw);
+    if (url.username || url.password || redactUrlSecrets(raw) !== raw || hasRedactedUrlCredentials(raw)) return null;
+    if (!(await isAllowedPublicHttpUrl(raw))) return null;
+    return canonicalizeSocialUrl(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function handleBatch(
+  input: string,
+  message: TelegramMessage,
+  chatId: number,
+  send: NonNullable<TelegramDependencies["send"]>,
+  start: NonNullable<TelegramDependencies["runPipeline"]>,
+): Promise<void> {
+  const items = input ? input.split(/\s+/) : [];
+  const submit = items[0]?.toLowerCase() === "run";
+  if (submit) items.shift();
+  if (!items.length || items.length > MAX_BATCH_SIZE) return send(chatId, "Nothing queued. " + BATCH_HELP);
+
+  // Validate without starting a run. During submission the runner makes the
+  // authoritative duplicate decision synchronously, before extraction starts.
+  const keys = await Promise.all(items.map(batchKey));
+  const seen = new Set<string>();
+  const ready: number[] = [];
+  const duplicate: number[] = [];
+  const invalid: number[] = [];
+  const failed: number[] = [];
+  for (const [index, raw] of items.entries()) {
+    const key = keys[index];
+    const position = index + 1;
+    if (!key) {
+      invalid.push(position);
+      continue;
+    }
+    if (seen.has(key) || (!submit && findRunByUrl(raw)?.intent === "auto")) {
+      duplicate.push(position);
+      continue;
+    }
+    seen.add(key);
+    if (submit) {
+      try {
+        // Pass the original URL so Instagram slide selections survive.
+        const completion = start(raw, { intent: "auto", origin: telegramOrigin(message, chatId) });
+        completion.catch(() => send(chatId, `Batch item ${position} failed after queueing. Check /status.`));
+      } catch (error) {
+        (error instanceof DuplicateRunError ? duplicate : failed).push(position);
+        continue;
+      }
+    }
+    ready.push(position);
+  }
+  // Refer to positions only. Never send submitted links, error text or run data.
+  const count = (label: string, positions: number[]) => {
+    const noun = positions.length === 1 ? "item" : "items";
+    const detail = positions.length ? ` (${noun} ${positions.join(", ")})` : "";
+    return `${label} ${positions.length}${detail}`;
+  };
+  send(chatId, [
+    submit ? "Batch submission" : "Batch preview. Nothing queued.",
+    count(submit ? "Queued" : "Ready", ready),
+    count("Already seen", duplicate),
+    count("Invalid or private", invalid),
+    count("Failed to queue", failed),
+    ...(!submit && ready.length ? ["To queue the valid links, resend the list with `/batch run`."] : []),
+  ].join("\n"));
 }
 
 function isAuthorizedOwner(message: TelegramMessage): boolean {

@@ -1,3 +1,4 @@
+import { childRepo, inboxUrlKey, parseInboxLine, rowRunId } from "./lib/inboxLifecycle.js";
 import { redactUrlSecrets } from "./urlPrivacy.js";
 import { findingCoverageSection, youtubeVideoSourceKey } from "./findings.js";
 import { parseCaptureCoverage, type CaptureCoverage } from "./lib/captureCoverage.js";
@@ -165,44 +166,47 @@ export class AiMemoryRepo {
     return null;
   }
 
-  async updateInbox(row: InboxRow): Promise<void> {
+  childAlreadyResolved(url: string): boolean {
+    const key = inboxUrlKey(url);
     const inboxPath = path.join(this.opts.localDir, "tech-radar", "INBOX.md");
-    const errorCell = row.error ? row.error.slice(0, 120).replace(/\|/g, "/") : "";
+    const lines = fs.existsSync(inboxPath) ? fs.readFileSync(inboxPath, "utf8").split("\n") : [];
+    return lines.some(line => {
+      const row = parseInboxLine(line);
+      return row?.status === "processed" && inboxUrlKey(row.url) === key;
+    }) || archivedChildUrls(path.join(this.opts.localDir, "tech-radar", "findings")).has(key);
+  }
+
+  async updateInbox(row: InboxRow, runId = rowRunId(row)): Promise<void> {
+    const inboxPath = path.join(this.opts.localDir, "tech-radar", "INBOX.md");
+    const errorCell = row.error?.slice(0, 120).replace(/[\r\n|]/g, " ") ?? "";
     const newRow = `| ${row.date} | ${row.url} | ${row.status} | ${row.finding ?? ""} | ${errorCell} |`;
+    const lines = fs.existsSync(inboxPath) ? fs.readFileSync(inboxPath, "utf8").split("\n") : [];
 
-    let content = fs.existsSync(inboxPath) ? fs.readFileSync(inboxPath, "utf8") : "";
-
-    const sentinel = "<!-- new rows inserted above this line -->";
-    if (row.status === "pending") {
-      if (content.includes(sentinel)) {
-        content = content.replace(sentinel, `${newRow}\n${sentinel}`);
-      } else {
-        content += `\n${newRow}`;
-      }
+    // Claim an existing unowned pending row instead of appending another.
+    // A matching run ID takes priority over a URL shared with another intent.
+    const key = inboxUrlKey(row.url);
+    const slots: number[] = [];
+    for (const [index, line] of lines.entries()) {
+      const current = parseInboxLine(line);
+      if (!current || inboxUrlKey(current.url) !== key) continue;
+      const owner = rowRunId(current);
+      if (owner && owner === runId) slots.push(index);
+      else if (!owner && ["pending", "running"].includes(current.status)) slots.push(index);
+    }
+    if (slots.length) {
+      lines[slots[0]] = newRow;
+      for (const index of slots.slice(1).reverse()) lines.splice(index, 1);
     } else {
-      // Replace the active lifecycle row for this URL.
-      const lines = content.split("\n");
-      const pendingIdx = lines.findIndex(
-        (l) => l.includes(row.url) && /\|\s*(?:pending|running|awaiting_media|downstream_pending)\s*\|/.test(l)
-      );
-      if (pendingIdx >= 0) {
-        lines[pendingIdx] = newRow;
-        content = lines.join("\n");
-      } else {
-        if (content.includes(sentinel)) {
-          content = content.replace(sentinel, `${newRow}\n${sentinel}`);
-        } else {
-          content += `\n${newRow}`;
-        }
-      }
+      const sentinel = lines.findIndex(line => line.trim() === "<!-- new rows inserted above this line -->");
+      lines.splice(sentinel < 0 ? lines.length : sentinel, 0, newRow);
     }
 
-    fs.writeFileSync(inboxPath, content, "utf8");
+    fs.writeFileSync(inboxPath, lines.join("\n"), "utf8");
     await this.git.add(path.join("tech-radar", "INBOX.md"));
   }
 
   async updateInboxIfMissing(row: InboxRow): Promise<boolean> {
-    if (this.inboxHasUrl(row.url)) return false;
+    if (/[\r\n|]/.test(row.url) || this.inboxHasUrl(row.url)) return false;
     await this.updateInbox(row);
     return true;
   }
@@ -210,7 +214,11 @@ export class AiMemoryRepo {
   private inboxHasUrl(url: string): boolean {
     const inboxPath = path.join(this.opts.localDir, "tech-radar", "INBOX.md");
     if (!fs.existsSync(inboxPath)) return false;
-    return fs.readFileSync(inboxPath, "utf8").split("\n").some((line) => line.includes(url));
+    const key = inboxUrlKey(url);
+    return fs.readFileSync(inboxPath, "utf8").split("\n").some(line => {
+      const row = parseInboxLine(line);
+      return row && inboxUrlKey(row.url) === key;
+    });
   }
 
   async updateIndex(row: IndexRow): Promise<void> {
@@ -247,6 +255,17 @@ export class AiMemoryRepo {
       }
     }
   }
+}
+
+export function archivedChildUrls(findingsDir: string): Set<string> {
+  const urls = new Set<string>();
+  if (!fs.existsSync(findingsDir)) return urls;
+  for (const file of fs.readdirSync(findingsDir, { withFileTypes: true })) {
+    if (!file.isFile() || !file.name.endsWith(".md")) continue;
+    const source = sourceUrlFromMarkdown(fs.readFileSync(path.join(findingsDir, file.name), "utf8"));
+    if (source && childRepo(source)) urls.add(inboxUrlKey(source));
+  }
+  return urls;
 }
 
 function safeFindingFilename(filename: string): string {

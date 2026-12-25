@@ -11,6 +11,8 @@ import { runPipeline, runMediaPipeline, getRun, listRuns, hydrateRunsFromInbox, 
 import { MAX_LOCAL_MEDIA_BYTES } from "./localMedia.js";
 import { handleTelegramUpdate } from "./telegram.js";
 import { DASHBOARD_HTML } from "./dashboard.js";
+import { IdeaAgent, archiveCandidates, ideaMode, planIdea } from "./ideaAgent.js";
+import { registerIdeaRoutes } from "./ideaRoutes.js";
 import { LabStore } from "./lab.js";
 import { captureDiscussion } from "./labSources.js";
 import { registerLabRoutes } from "./labRoutes.js";
@@ -190,7 +192,7 @@ async function ensureAiMemoryCheckout(): Promise<void> {
 
 type EventReservationStore = Pick<StockBotEventDeduper, "begin" | "state" | "markApplied" | "forget"> & Partial<Pick<StockBotEventDeduper, "startHeartbeat">>;
 
-export function buildServer(dependencies: { callbackEvents?: EventReservationStore; consumedUploadTokens?: EventReservationStore; labStore?: LabStore; captureDiscussion?: typeof captureDiscussion } = {}) {
+export function buildServer(dependencies: { callbackEvents?: EventReservationStore; consumedUploadTokens?: EventReservationStore; labStore?: LabStore; ideaAgent?: IdeaAgent; captureDiscussion?: typeof captureDiscussion } = {}) {
   if (process.env["NODE_ENV"] === "production") {
     const configured = process.env["RUN_STATE_DIR"];
     const resolved = configured ? path.resolve(configured) : "";
@@ -297,7 +299,12 @@ export function buildServer(dependencies: { callbackEvents?: EventReservationSto
     }
   });
 
-  const labStore = dependencies.labStore ?? new LabStore(process.env["LAB_STATE_DIR"]?.trim() || path.join(process.env["RUN_STATE_DIR"] ?? os.tmpdir(), "lab"));
+  const labDirectory = process.env["LAB_STATE_DIR"]?.trim() || path.join(process.env["RUN_STATE_DIR"] ?? os.tmpdir(), "lab");
+  const labStore = dependencies.labStore ?? new LabStore(labDirectory);
+  const ideas = dependencies.ideaAgent ?? new IdeaAgent(path.join(labDirectory, "ideas"), ideaMode(),
+    process.env["ANTHROPIC_API_KEY"]?.trim() && process.env["AUTH_TOKEN"]?.trim() ? planIdea : undefined,
+    done => archiveCandidates(getAiMemoryDir(), labStore.read(), done));
+  registerIdeaRoutes(app, ideas, labStore, isOwnerAuthorized, ensureAiMemoryCheckout);
   registerLabRoutes(app, labStore, isOwnerAuthorized, dependencies.captureDiscussion,
     async id => { await ensureAiMemoryCheckout(); const detail = getFindingDetail(id); return detail ? { title: detail.finding.title, summary: detail.finding.summary } : null; });
 

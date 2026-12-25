@@ -30,6 +30,10 @@ Four ways, pick whichever fits your workflow:
 
 ---
 
+## From links to experiments
+
+Preview up to five links in Telegram with `/batch`, then send `/batch run` with the same links to start research. In the owner workspace at `/lab`, open **Idea planner** to see which findings could become experiments. The shortlist is free to preview. Automatic follow-up and paid idea drafting are opt-in. See [intake and idea automation](docs/ops/idea-automation.md) for limits and setup.
+
 ## How it works
 
 ```

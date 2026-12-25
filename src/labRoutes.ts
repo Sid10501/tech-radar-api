@@ -2,6 +2,8 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { LabStore, LabConflictError, BriefInputSchema, FindingIdSchema } from "./lab.js";
 import { captureDiscussion, parseDiscussionUrl } from "./labSources.js";
+import { burndownCandidate } from "./burndown/pick.js";
+import { getAiMemoryDir } from "./findings.js";
 import { LAB_DASHBOARD_HTML } from "./labDashboard.js";
 
 export function registerLabRoutes(app: FastifyInstance, store: LabStore, authorized: (request: any) => boolean, capture = captureDiscussion,
@@ -41,6 +43,15 @@ export function registerLabRoutes(app: FastifyInstance, store: LabStore, authori
       const input = z.object({ question: z.string(), successCriteria: z.string(), title: z.string().optional(), problem: z.string().optional() }).strict().parse(request.body);
       const brief = store.createFindingExperiment(request.params.id, { ...input, title: input.title || finding.title.slice(0, 200), problem: input.problem || finding.summary || finding.title });
       return reply.code(201).send({ brief });
+    } catch (error) { return failure(reply, error); }
+  });
+  app.post<{ Params: { id: string } }>("/api/lab/reviews/:id/burndown", { preHandler: owner }, async (request, reply) => {
+    try {
+      const finding = await validateFinding(request.params.id, reply); if (!finding) return;
+      if (!burndownCandidate(getAiMemoryDir(), request.params.id))
+        throw new LabConflictError("Finding no longer eligible for burndown");
+      const brief = store.recordBurndown(request.params.id, finding, request.body);
+      return reply.code(201).send({ id: brief.id });
     } catch (error) { return failure(reply, error); }
   });
   let capturing = false;
