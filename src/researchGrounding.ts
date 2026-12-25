@@ -1,3 +1,5 @@
+import { canVerifyQuotation, ResearchOutputSchema, type ResearchOutput, type SourceEvidence } from './schemas/researchOutput.js';
+import { DEFAULT_MAX_EXTERNAL_CHARS, redactInjectionPatterns } from './lib/untrustedContent.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { defaultMemoryDir, readBoundedMemoryFile } from './tools/ai_memory.js';
@@ -57,8 +59,50 @@ export async function findPriorIdentities(query: string, memoryDir = defaultMemo
   return results;
 }
 
-import { ResearchOutputSchema, type ResearchOutput, type SourceEvidence } from './schemas/researchOutput.js';
+export interface CaptionRepoLink {
+  id: string;
+  url: string;
+  tool: string;
+  role: string;
+  line: number;
+}
+
+/** Only an explicit caption pairing can support a reported role. Never fetch these URLs. */
+export function captionRepoLinks(caption: string): CaptionRepoLink[] {
+  const lines = caption.slice(0, DEFAULT_MAX_EXTERNAL_CHARS).split(/\r?\n/);
+  if (caption.length > DEFAULT_MAX_EXTERNAL_CHARS) lines.pop(); // discard a possibly truncated URL
+  const pairs: CaptionRepoLink[] = [];
+  for (const [index, raw] of lines.entries()) {
+    if (raw.length > 320 || raw !== redactInjectionPatterns(raw)) continue;
+    const pair = raw.trim().match(/^(?:[-*•]\s+)?([a-z0-9][a-z0-9_.-]{0,99})\s+for\s+([a-z][a-z0-9 -]{1,99}?)(?:\s+(https:\/\/\S+))?$/i);
+    if (!pair) continue;
+    const [, tool, role, inline] = pair;
+    const url = inline ?? lines[index + 1]?.trim();
+    if (!url || !/^https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/?$/i.test(url)) continue;
+    const repo = githubRepo(url);
+    if (!repo || repo.split('/')[1].toLowerCase() !== tool.toLowerCase()) continue;
+    const line = index + 1;
+    pairs.push({ id: 'caption-' + line, line, tool, role, url: 'https://github.com/' + repo });
+  }
+  return pairs;
+}
+
+function normalizeRole(role: string) {
+  return role.trim().toLowerCase().replace(/\s+/g, ' ')
+    .replace(/^scene cut detection$/, 'scene cuts')
+    .replace(/^programmatic video rendering$/, 'programmatic rendering');
+}
+
+export function captionLinkForClaim(statement: string, links: CaptionRepoLink[]): CaptionRepoLink | undefined {
+  const pair = statement.trim().match(/^([a-z0-9][a-z0-9_.-]{0,99})(?: is used)? for ([a-z][a-z0-9 -]{1,99}?)(?: in this stack)?\.?$/i);
+  if (!pair) return;
+  const matches = links.filter(link => link.tool.toLowerCase() === pair[1].toLowerCase()
+    && normalizeRole(link.role) === normalizeRole(pair[2]));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export interface GroundingContext {
+  captionLinks?: CaptionRepoLink[];
   prior: PriorIdentity[];
   sourceRepo: string | null;
   candidateRepos?: string[];
@@ -73,10 +117,22 @@ export function finalizeResearch(output: ResearchOutput, context: GroundingConte
   const archiveRepo = selected ? repos.find(candidate => candidate.toLowerCase() === selected.toLowerCase()) ?? null : null;
   const selectedCandidate = selected && context.candidateRepos?.some(candidate => candidate.toLowerCase() === selected.toLowerCase()) ? selected : null;
   const repo = context.sourceRepo ?? selectedCandidate ?? archiveRepo;
-  const evidence = context.evidence;
+  const evidence = [...context.evidence];
   const claims = (output.claims ?? [{ statement: output.what.slice(0, 2000), status: 'reported' as const, evidence_ids: [] }]).map(claim => {
-    const ids = claim.evidence_ids.filter(id => evidence.some(item => item.id === id));
-    const verified = claim.status === 'source_verified' && !!claim.quoted_text && claim.statement === claim.quoted_text && ids.some(id => evidence.some(item => item.id === id && item.kind !== 'metadata' && item.excerpt.includes(claim.quoted_text!)));
+    // Model-supplied IDs cannot attach a caption citation to a different claim.
+    const ids = claim.evidence_ids.filter(id => context.evidence.some(item => item.id === id && item.kind !== 'caption_link'));
+    const verified = claim.status === 'source_verified' && !!claim.quoted_text && claim.statement === claim.quoted_text && ids.some(id => evidence.some(item => item.id === id && canVerifyQuotation(item) && item.excerpt.includes(claim.quoted_text!)));
+    const link = captionLinkForClaim(claim.statement, context.captionLinks ?? []);
+    if (!verified && link && ids.length < 12) {
+      if (evidence.length < 12 && !evidence.some(item => item.id === link.id)) {
+        evidence.push({
+          id: link.id, kind: 'caption_link', url: link.url,
+          retrieved_at: new Date().toISOString(), published_at: null,
+          excerpt: 'Original caption line ' + link.line + ' identifies this repository for the reported role. Link only, no capability check.',
+        });
+      }
+      if (evidence.some(item => item.id === link.id && item.kind === 'caption_link' && item.url === link.url)) ids.push(link.id);
+    }
     return { ...claim, status: verified ? 'source_verified' as const : 'reported' as const, evidence_ids: ids };
   });
   return ResearchOutputSchema.parse({ ...output,

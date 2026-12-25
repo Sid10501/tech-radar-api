@@ -115,4 +115,28 @@ describe("runResearch()", () => {
     expect(result.viability_signals).toBeDefined();
     expect(typeof result.viability_signals.github_stars).toBe("number");
   });
+
+  it('uses only visible social caption links for reported roles without additional lookups', async () => {
+    const { default: Anthropic } = await import('@anthropic-ai/sdk');
+    const { runResearch } = await import('../../src/agents/research.js');
+    const statement = 'WaveText for transcription';
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [{ type: 'text', text: JSON.stringify({
+        ...CANNED_RESEARCH,
+        claims: [{ statement, status: 'reported', evidence_ids: [] }],
+      }) }],
+    });
+    vi.mocked(Anthropic).mockImplementation(function () { return { messages: { create } } as unknown as InstanceType<typeof Anthropic>; });
+    const extract = { ...extractFixture, caption: statement + '\nhttps://github.com/example/wavetext' };
+    const result = await runResearch(extract);
+    expect(result.claims?.[0]).toEqual({ statement, status: 'reported', evidence_ids: ['caption-1'] });
+    for (const overrides of [{ platform: 'google_drive' }, { status: 'failed' }, { caption_for_llm: '[REDACTED]' }]) {
+      const withheld = await runResearch({ ...extract, ...overrides });
+      expect(withheld.evidence).toEqual([]);
+      expect(withheld.claims?.[0].evidence_ids).toEqual([]);
+    }
+    expect(githubLookupCalls).toEqual([]);
+    expect(create).toHaveBeenCalledTimes(4);
+  });
 });

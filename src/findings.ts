@@ -1,3 +1,4 @@
+import { citeArchivedRoles } from "./archiveCitations.js";
 import { redactUrlSecrets, redactPublicUrlSecrets } from "./urlPrivacy.js";
 import { parseCaptureCoverage, needsCaptureReview, type CaptureCoverage } from "./lib/captureCoverage.js";
 import fs from "node:fs";
@@ -124,6 +125,8 @@ export type PublicFindingStatusState =
   | "duplicate_of";
 
 export type PublicFindingStatusReason =
+  | "source_uncertainty"
+  | "shortlink_unresolved"
   | "incomplete_capture"
   | "weak_signal"
   | "weak_retryable"
@@ -299,11 +302,53 @@ function classifySourceEvidence(
   return "unknown";
 }
 
-function isDirectPublicArtifact(platform: string, sourceUrl: string | null, evidence: FindingEvidence): boolean {
-  if (platform === "github" && evidence.repo) return true;
-  if (sourceUrl && isRealGithubRepoUrl(sourceUrl)) return true;
-  if (sourceUrl && isRealGithubGistUrl(sourceUrl)) return true;
-  return false;
+function isDirectPublicArtifact(sourceUrl: string | null): boolean {
+  return isRealGithubRepoUrl(sourceUrl) || isRealGithubGistUrl(sourceUrl);
+}
+
+// A linked repository does not change the input medium. A reel can still
+// need a transcript, while a repository page or slide deck has no speech.
+export function missingMedia(
+  source: Pick<FindingSummary["source"], "platform" | "url">,
+  evidence: FindingEvidence,
+  coverage?: CaptureCoverage,
+) {
+  const slides = Boolean(coverage) || /\/photo\//i.test(source.url ?? "");
+  const video = !slides && !isDirectPublicArtifact(source.url) &&
+    ["instagram", "tiktok", "youtube"].includes(source.platform);
+  return {
+    transcript: video && !evidence.transcript,
+    visual: (video || slides) && !evidence.ocr && !evidence.visualReading,
+  };
+}
+
+function qualityFromSignals(evidence: FindingEvidence, signals: string[]): FindingQuality {
+  const reasons = [...signals];
+  let score = 20;
+  if (evidence.caption) score += 15;
+  if (evidence.transcript) score += 20;
+  if (evidence.ocr || evidence.visualReading) score += 15;
+  if (evidence.repo) score += 15;
+  if (evidence.docs) score += 5;
+  if (evidence.repo && evidence.docs) score += 5;
+  if (reasons.includes("source-backed")) score += 35;
+  if (reasons.includes("project fit")) score += 10;
+  if (reasons.includes("skip verdict")) score -= 25;
+  if (reasons.includes("dm gated")) score -= 20;
+  if (reasons.includes("source uncertainty")) score -= 18;
+  if (reasons.includes("low repo signal")) score -= 10;
+
+  // More capture channels cannot resolve an unknown identity or independently
+  // verify an uncited claim. Keep the original score thresholds for all sources.
+  const limited = reasons.some(reason => ["source uncertainty", "incomplete capture", "unresolved shortlink",
+    "claims without citations", "dm gated"].includes(reason));
+  score = Math.max(0, Math.min(limited ? 79 : 100, score));
+  const level = score >= 80 ? "strong" : score >= 60 ? "review" : "weak";
+  if (level === "weak" && evidence.repo && !reasons.includes("source-backed") &&
+      (reasons.includes("needs transcript") || reasons.includes("needs OCR"))) {
+    reasons.push("repo found, source weak");
+  }
+  return { score, level, reasons };
 }
 
 function scoreFinding(
@@ -311,75 +356,34 @@ function scoreFinding(
   evidence: FindingEvidence,
   targetProject: string,
   verdict: string,
-  classification: FindingSummary["source"]["classification"],
-  directPublicArtifact: boolean,
+  source: FindingSummary["source"],
+  coverage?: CaptureCoverage,
 ): FindingQuality {
   const reasons: string[] = [];
-  let score = 20;
-
-  if (evidence.caption) {
-    score += 15;
-    reasons.push("caption");
-  }
-  if (evidence.transcript) {
-    score += 20;
-    reasons.push("transcript");
-  }
-  if (evidence.ocr) {
-    score += 15;
-    reasons.push("OCR");
-  }
-  if (evidence.visualReading) {
-    if (!evidence.ocr) score += 15;
-    reasons.push('visual reading');
-  }
-  if (evidence.repo) {
-    score += 15;
-    reasons.push("repo");
-  }
-  if (evidence.docs) {
-    score += 5;
-    reasons.push("docs");
-  }
-  if (evidence.repo && evidence.docs) {
-    score += 5;
-    reasons.push("confirmed links");
-  }
-  if (targetProject && targetProject !== "none" && targetProject !== "unknown") {
-    score += 10;
-    reasons.push("project fit");
-  }
-  if (directPublicArtifact) {
-    score += 35;
-    reasons.push("source-backed");
-  }
-  if (classification === "dm_gated") {
-    score -= 20;
-    reasons.push("dm gated");
-  }
-
-  const lower = body.toLowerCase();
-  if (!directPublicArtifact && (lower.includes("no links found") || lower.includes("no confirmed github url") || lower.includes("unverified"))) {
-    score -= 18;
+  const direct = isDirectPublicArtifact(source.url);
+  if (evidence.caption) reasons.push("caption");
+  if (evidence.transcript) reasons.push("transcript");
+  if (evidence.ocr) reasons.push("OCR");
+  if (evidence.visualReading) reasons.push("visual reading");
+  if (evidence.repo) reasons.push("repo");
+  if (evidence.docs) reasons.push("docs");
+  if (evidence.repo && evidence.docs) reasons.push("repo and docs linked");
+  if (targetProject && targetProject !== "none" && targetProject !== "unknown") reasons.push("project fit");
+  if (verdict.includes("#skip") && !direct) reasons.push("skip verdict");
+  if (direct) reasons.push("source-backed");
+  if (source.classification === "dm_gated") reasons.push("dm gated");
+  if (needsCaptureReview(coverage)) reasons.push("incomplete capture");
+  if (hasUnresolvedShortlink(body, source.url)) reasons.push("unresolved shortlink");
+  if (/^- Identity: unresolved\b/im.test(body) ||
+      (!direct && /no links found|no confirmed github url|\bunverified\b/i.test(body))) {
     reasons.push("source uncertainty");
   }
-  if (lower.includes("0 github stars") || lower.includes("github stars: 0")) {
-    score -= 10;
-    reasons.push("low repo signal");
-  }
-  if (verdict.includes("#skip") && !directPublicArtifact) {
-    score -= 25;
-    reasons.push("skip verdict");
-  }
-
-  if (!evidence.transcript) reasons.push("needs transcript");
-  if (!evidence.ocr && !evidence.visualReading) reasons.push("needs OCR");
-  if (evidence.repo && !directPublicArtifact && (!evidence.transcript || (!evidence.ocr && !evidence.visualReading))) {
-    reasons.push("repo found, source weak");
-  }
-  score = Math.max(0, Math.min(100, score));
-  const level = score >= 80 ? "strong" : score >= 60 ? "review" : "weak";
-  return { score, level, reasons };
+  if (/^- reported: .+\(evidence: none\)\s*$/im.test(body)) reasons.push("claims without citations");
+  if (/\b0 github stars\b|github stars:\s*0\b/i.test(body)) reasons.push("low repo signal");
+  const gaps = missingMedia(source, evidence, coverage);
+  if (gaps.transcript) reasons.push("needs transcript");
+  if (gaps.visual) reasons.push("needs OCR");
+  return qualityFromSignals(evidence, reasons);
 }
 
 function recommendedAction(
@@ -398,9 +402,8 @@ function recommendedAction(
   if ((verdict.includes("#skip") || targetProject === "none") && !(directPublicArtifact && (evidence.repo || evidence.docs))) {
     return "Skip";
   }
-  if (triage.reasons.includes("shortlink_unresolved")) return "Retry";
-  if (quality.level === "weak" && !triage.retryable) return "Review";
-  if (quality.level === "weak") return "Retry";
+  if (triage.retryable) return "Retry";
+  if (quality.level === "weak") return "Review";
   if (verdict.includes("#skip") || targetProject === "none") return "Review";
   if (quality.level === "strong" && targetProject && targetProject !== "unknown") return "Create task";
   if (quality.level === "review") return "Review";
@@ -410,34 +413,24 @@ function recommendedAction(
 function triageFinding(
   body: string,
   evidence: FindingEvidence,
-  sourceUrl: string | null,
   classification: FindingSummary["source"]["classification"],
   directPublicArtifact: boolean,
   quality: FindingQuality,
 ): FindingTriage {
   const publicArtifact = directPublicArtifact || evidence.repo || evidence.docs || classification === "public_artifact";
-  if (classification === "dm_gated" && !publicArtifact) {
-    return { kind: "dm_gated", retryable: false, reasons: ["dm_gated_no_link"] };
-  }
-
   if (classification === "dm_gated") {
-    return { kind: "dm_gated", retryable: false, reasons: ["dm_gated_no_link"] };
+    return { kind: "dm_gated", retryable: false, reasons: publicArtifact ? [] : ["dm_gated_no_link"] };
   }
 
-  const unresolvedShortlink = hasUnresolvedShortlink(body, sourceUrl);
+  const unresolvedShortlink = quality.reasons.includes("unresolved shortlink");
 
   if (publicArtifact) {
     const reasons: FindingTriageReason[] = [];
     if (quality.reasons.includes("repo found, source weak")) reasons.push("repo_found_source_weak");
     if (unresolvedShortlink) reasons.push("shortlink_unresolved");
-    const retryable =
-      unresolvedShortlink ||
+    const retryable = unresolvedShortlink || quality.reasons.includes("source uncertainty") ||
       (quality.level === "weak" &&
-        (quality.reasons.includes("repo found, source weak") ||
-        quality.reasons.includes("source uncertainty") ||
-        quality.reasons.includes("low repo signal") ||
-        quality.reasons.includes("needs transcript") ||
-        quality.reasons.includes("needs OCR")));
+        (quality.reasons.includes("needs transcript") || quality.reasons.includes("needs OCR")));
     return { kind: "repo_backed", retryable, reasons };
   }
 
@@ -655,15 +648,13 @@ function withoutPrivateProjectReferences(markdown: string): string {
 }
 
 function publicQuality(finding: FindingSummary): FindingQuality {
-  const hasProjectFit = finding.quality.reasons.includes("project fit");
-  const hasSkipVerdict = finding.quality.reasons.includes("skip verdict");
-  const score = Math.max(0, Math.min(100, finding.quality.score - (hasProjectFit ? 10 : 0) + (hasSkipVerdict ? 25 : 0)));
-  const level = score >= 80 ? "strong" : score >= 60 ? "review" : "weak";
-  return {
-    score,
-    level,
-    reasons: finding.quality.reasons.filter((reason) => reason !== "project fit" && reason !== "skip verdict" && !reason.startsWith("triage ")),
-  };
+  // A private score can have been clamped at either end. Recalculate before
+  // applying limits so private fit/skip decisions cannot affect public scores.
+  const signals = finding.quality.reasons.filter(reason =>
+    reason !== "project fit" && reason !== "skip verdict" && reason !== "low repo signal" &&
+    reason !== "repo found, source weak" &&
+    !reason.startsWith("triage "));
+  return qualityFromSignals(finding.evidence, signals);
 }
 
 export function toPublicFinding(finding: FindingSummary, appliedMap: AppliedMap = {}): PublicFindingSummary {
@@ -717,6 +708,14 @@ function publicStatusFor(finding: FindingSummary, quality: FindingQuality, triag
     };
   }
 
+  if (triage.retryable) {
+    return {
+      state: "needs_verification",
+      publishable: true,
+      reason: triage.reasons.includes("shortlink_unresolved") ? "shortlink_unresolved" : "source_uncertainty",
+    };
+  }
+
   return {
     state: "published",
     publishable: true,
@@ -755,9 +754,8 @@ function publicTriage(finding: FindingSummary, quality: FindingQuality): Finding
   return triageFinding(
     publicText,
     finding.evidence,
-    finding.source.url,
     finding.source.classification,
-    isDirectPublicArtifact(finding.source.platform, finding.source.url, finding.evidence),
+    isDirectPublicArtifact(finding.source.url),
     quality,
   );
 }
@@ -806,11 +804,12 @@ export function parseFindingMarkdown(filename: string, markdown: string): Findin
   const saved = normalizeSavedDate(markdown.match(/^\*\*Saved:\*\*\s*(.+)$/m)?.[1]);
   const tags = parseTags(markdown.match(/^\*\*Tags:\*\*\s*(.+)$/m)?.[1]);
   const tldr = textBetween(markdown, "TL;DR");
-  const shown = textBetween(markdown, "What the post showed");
+  const publicBody = citeArchivedRoles(withoutPrivateSections(markdown), platform);
+  const shown = textBetween(publicBody, "What the post showed");
   const targetProject = decodeEntities(markdown.match(/^- Target project:\s*(.+)$/m)?.[1]?.trim() || "unknown");
   const verdict = markdown.match(/^- Verdict:\s*`?([^`\n]+)`?/m)?.[1]?.trim() || "unknown";
-  const repoUrl = firstUrl(markdown, "Repo");
-  const docsUrl = firstUrl(markdown, "Docs");
+  const repoUrl = firstUrl(publicBody, "Repo");
+  const docsUrl = firstUrl(publicBody, "Docs");
   const evidenceMarkers = [
     'Video visual reading:',
     "Learning chapters:",
@@ -834,26 +833,27 @@ export function parseFindingMarkdown(filename: string, markdown: string): Findin
     "Learning chapters:",
     "Extraction warnings:",
   ]);
-  const extractionWarnings = parseBulletLines(markerText(shown, "Extraction warnings:"));
+  const extractionWarnings = parseBulletLines(markerText(textBetween(markdown, "What the post showed"), "Extraction warnings:"));
   const readingText = markerText(shown, 'Video visual reading:', evidenceMarkers.filter(marker => marker !== 'Video visual reading:'));
   const evidence: FindingEvidence = {
     caption: hasCapturedText(captionText, /^\(?(?:none|no caption available)\)?$/i),
     transcript: hasCapturedText(transcriptText, /^[-\s]*(\(no transcript available\)|no transcript available)$/i),
     ocr: hasCapturedText(ocrText, /^[-\s]*(\(no on[- ]screen text available\)|no on[- ]screen text available|not captured)$/i),
     ...(readingText ? { visualReading: /^> (?:\d+\.\d{3}s|Time unavailable): \S/m.test(readingText) } : {}),
-    repo: isRealGithubRepoUrl(repoUrl) || isRealGithubRepoUrl(sourceUrl) || githubUrls(markdown).some(isRealGithubRepoUrl),
+    repo: isRealGithubRepoUrl(repoUrl) || isRealGithubRepoUrl(sourceUrl) || githubUrls(publicBody).some(isRealGithubRepoUrl),
     docs: Boolean(docsUrl),
   };
-  const directPublicArtifact = isDirectPublicArtifact(platform, sourceUrl, evidence);
-  const classification = classifySourceEvidence(markdown, evidence, directPublicArtifact);
+  const directPublicArtifact = isDirectPublicArtifact(sourceUrl);
+  const classification = classifySourceEvidence(publicBody, evidence, directPublicArtifact);
   const summary = stripMarkdown(tldr).slice(0, 420) || "No summary available.";
   const displayHeader = parseDisplayHeader(redactUrlSecrets(markdown));
   const displayTitle = displayHeader?.title || deriveDisplayTitle(redactUrlSecrets(title)) || title;
   const displaySummary = displayHeader?.summary || deriveDisplaySummary(redactUrlSecrets(tldr)) || summary;
   const retry = parseRetryHistory(markdown);
-  const scoredQuality = scoreFinding(markdown, evidence, targetProject, verdict, classification, directPublicArtifact);
-  const captureCoverage = parseCaptureCoverage(findingCoverageSection(markdown));
-  const triage = triageFinding(markdown, evidence, sourceUrl, classification, directPublicArtifact, scoredQuality);
+  const captureCoverage = parseCaptureCoverage(textBetween(publicBody, "Source coverage"));
+  const scoredQuality = scoreFinding(publicBody, evidence, targetProject, verdict,
+    { platform, label: sourceLabel, url: sourceUrl, classification }, captureCoverage);
+  const triage = triageFinding(publicBody, evidence, classification, directPublicArtifact, scoredQuality);
   if (needsCaptureReview(captureCoverage)) {
     triage.retryable = true;
     triage.reasons.push("incomplete_capture");
@@ -1271,10 +1271,10 @@ export function getFindingDetail(filename: string, aiMemoryDir = getAiMemoryDir(
 export function getPublicFindingDetail(filename: string, aiMemoryDir = getAiMemoryDir()): PublicFindingDetail | null {
   const detail = getFindingDetail(filename, aiMemoryDir);
   if (!detail) return null;
-  const clusteredFinding = listFindings(aiMemoryDir).find((finding) => finding.filename === detail.finding.filename) ?? detail.finding;
-  const finding = toPublicFinding(clusteredFinding, loadAppliedMap(aiMemoryDir));
+  // getFindingDetail has already resolved duplicate and workflow relationships.
+  const finding = toPublicFinding(detail.finding, loadAppliedMap(aiMemoryDir));
   if (!finding.publicStatus.publishable) return null;
-  const publicMarkdown = redactUrlSecrets(withoutPrivateSections(detail.markdown));
+  const publicMarkdown = citeArchivedRoles(redactUrlSecrets(withoutPrivateSections(detail.markdown)), finding.source.platform);
   return {
     finding,
     markdown: publicMarkdown,

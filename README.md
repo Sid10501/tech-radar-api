@@ -437,6 +437,15 @@ The portfolio `/universe` consumes `/api/public/lab` from its existing radar API
 
 ## Research and video evidence controls
 
+### Check the public research archive
+
+Run `npm run --silent audit:sources -- /path/to/ai-memory` to count source gaps and list a first review task for each affected public note. This local report reads the existing archive. It never starts a job, contacts a creator, calls a model or changes a finding. For deployed counts, `GET /api/public/audit` keeps the latest 15 under `audit` and adds the full public set under `archive`.
+
+- Check incomplete slides and unresolved links first. Some posts require manual access. Repeating an extraction cannot supply a gated resource.
+- The public score measures the source material. A missing transcript matters for a video. A known slide capture is assessed against its slide counts. Project fit, private verdicts and repository popularity do not affect public coverage.
+- A reported tool role can cite an explicit matching caption link, including in older public notes. A linked project does not verify a capability. A claim about the whole workflow still needs its own evidence. Read-time attribution leaves archived files unchanged.
+- The preview of a proposed trial is generated from public research. Keep hands-on observations in the separate application record.
+
 Set `RESEARCH_DEEP_REVIEW=1` to add bounded primary README, release, and issue review. Collector-owned source receipts and retrieval limitations accompany each finding. Unknown metadata remains null; `source_verified` verifies an exact quotation, not upstream functionality. The research model cannot mark work locally tested, and generated implementation code stays labeled pseudocode. Checked-in dated project manifests under AI Memory `projects/` supply stack context; refresh them when dependencies or architecture change.
 
 Set `YOUTUBE_VISUAL_ENABLED=1` to enable bounded YouTube visual acquisition; caption-first remains the default. Frame selection spans the full known duration and preserves decoded timestamps through OCR, vision evidence, and the research prompt. The synthetic benchmark in `docs/benchmarks/` measures late-frame coverage and sampling latency. Its separate twelve-source protocol must be run with labels before claiming better semantic quality or switching scrapers.

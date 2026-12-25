@@ -563,6 +563,7 @@ export function buildServer(dependencies: { callbackEvents?: EventReservationSto
     const findings = listPublicFindings();
     const body = {
       audit: auditPublicFindings(findings),
+      archive: auditPublicFindings(findings, findings.length),
       filters: filterCountsFromPublic(findings),
     };
     setPublicReadCache(reply);
