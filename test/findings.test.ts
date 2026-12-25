@@ -1689,3 +1689,50 @@ describe("source-aware evidence scoring", () => {
     expect(toPublicFinding(replace(0)).quality).toEqual(toPublicFinding(replace(120)).quality);
   });
 });
+
+describe("public reading copy", () => {
+  const repeated = SAMPLE_FINDING
+    .replace("Ponytail is useful as operating-system guidance, not a replacement for Superpowers.",
+      "A reusable senior-dev prompt/rubric. It improves signal-to-noise in AI code review.")
+    .replace("- GitHub stars:", "- How it compares to alternatives:\n  - (none identified)\n- GitHub stars:")
+    .replace("- Repo: https://github.com/example/ponytail", "- (no links found)");
+
+  function readBoth(markdown: string) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "public-copy-"));
+    try {
+      const findings = path.join(dir, "tech-radar", "findings");
+      fs.mkdirSync(findings, { recursive: true });
+      fs.writeFileSync(path.join(findings, "example.md"), markdown);
+      return { detail: getPublicFindingDetail("example.md", dir), original: getFindingDetail("example.md", dir) };
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("removes exact repeats and placeholders after scoring without changing the archive", () => {
+    const { detail, original } = readBoth(repeated);
+    expect(original?.markdown).toBe(repeated);
+    expect(detail?.finding.quality.reasons).toContain("source uncertainty");
+    expect(detail?.sections.tldr).toBe(original?.sections.tldr);
+    expect(detail?.sections.shown).toBe(original?.sections.shown);
+    expect(detail?.sections.research).toContain("GitHub stars: 120");
+    expect(detail?.sections.kickstarter).toBe(original?.sections.kickstarter);
+    expect(detail?.markdown).not.toMatch(/^- What:|Why it matters:|How it compares|none identified|no links found|## Links/m);
+  });
+
+  it("keeps evidence, extra links and differences in wording", () => {
+    const { detail } = readBoth(repeated
+      .replace("- Why it matters: It improves", "- Why it matters: No evidence it improves")
+      .replace("- (no links found)", "- (no links found)\n- Docs: https://example.com")
+      .replace("## Kickstarter guide", "## Research evidence\n\n- reported: No local test (evidence: none)\n\n## Kickstarter guide"));
+    expect(detail?.sections.research).toContain("No evidence it improves");
+    expect(detail?.sections.links).toContain("https://example.com");
+    expect(detail?.markdown).toContain("- reported: No local test (evidence: none)");
+  });
+
+  it("leaves ambiguous template headings in source material alone", () => {
+    const { detail } = readBoth(repeated.replace("Token usage down", "## Links\nToken usage down"));
+    expect(detail?.sections.research).toContain("Why it matters:");
+    expect(detail?.markdown).toContain("- (no links found)");
+  });
+});

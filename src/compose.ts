@@ -38,9 +38,11 @@ export function composeFinding(input: {
   if (research.links.npm) links.push(`- npm: ${research.links.npm}`);
   if (links.length === 0) links.push("- (no links found)");
 
-  const comparisons = research.comparisons.length > 0
-    ? research.comparisons.map((c) => `  - ${c}`).join("\n")
-    : "  - (none identified)";
+  const overview = [...new Set([research.what.trim(), research.why.trim()])].filter(Boolean).join(" ");
+  const alternatives = research.comparisons.filter((item) => item.trim());
+  const comparisons = alternatives.length
+    ? ["- How it compares to alternatives:", ...alternatives.map((item) => `  - ${item}`)].join("\n") + "\n"
+    : "";
 
   const capture = photoCapture(extract);
   const coverage = capture?.kind === "enumerated"
@@ -138,7 +140,7 @@ export function composeFinding(input: {
 
 ## TL;DR
 
-${research.what} ${research.why}
+${overview}
 
 ## What the post showed
 
@@ -164,9 +166,7 @@ ${workflowAuditSection}
 - Who built it / maintained by: ${research.who}
 - Status: ${research.status}
 - Why it matters: ${research.why}
-- How it compares to alternatives:
-${comparisons}
-- GitHub stars: ${starsFormatted} · License: ${research.viability_signals.license ?? "unknown"} · Archived: ${research.viability_signals.archived === null ? "unknown" : research.viability_signals.archived ? "yes" : "no"}
+${comparisons}- GitHub stars: ${starsFormatted} · License: ${research.viability_signals.license ?? "unknown"} · Archived: ${research.viability_signals.archived === null ? "unknown" : research.viability_signals.archived ? "yes" : "no"}
 
 ## Links
 
@@ -184,7 +184,7 @@ ${(research.evidence ?? []).map(source => `- [${source.id}](${source.url}) · ${
 
 ## Kickstarter guide
 
-Pseudocode / untested proposal. Check current upstream instructions and the target project before execution.
+**Suggested test.** This trial has not been run. Treat any code as pseudocode and check the project’s instructions first.
 
 ${research.kickstarter}
 

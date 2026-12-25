@@ -1268,13 +1268,54 @@ export function getFindingDetail(filename: string, aiMemoryDir = getAiMemoryDir(
   };
 }
 
+// Only remove exact template repeats after the public and scoring passes.
+// Keep the archive intact: "no links found" is still a source-quality signal.
+function publicReadingCopy(markdown: string): string {
+  const rows = markdown.split("\n");
+  const unique = (heading: string) => rows.indexOf(heading) === rows.lastIndexOf(heading)
+    ? rows.indexOf(heading) : -1;
+  const intro = unique("## TL;DR");
+  const shown = unique("## What the post showed");
+  const research = unique("## What it actually is");
+  const links = unique("## Links");
+  if (intro < 0 || shown <= intro || research <= shown || links <= research) return markdown;
+
+  const summary = rows.slice(intro + 1, shown).join("\n").trim();
+  const fields = rows.slice(research + 1, links);
+  // A custom heading or code block makes the template boundaries ambiguous.
+  if (fields.some(row => /^(?:#|```|~~~)/.test(row.trimStart()))) return markdown;
+  const what = fields.find(row => row.startsWith("- What: "));
+  const why = fields.find(row => row.startsWith("- Why it matters: "));
+  const omit = new Set<number>();
+  if (what && why) {
+    const description = what.slice("- What: ".length).trim();
+    const reason = why.slice("- Why it matters: ".length).trim();
+    if (summary === description + " " + reason || (description === reason && summary === description)) {
+      omit.add(research + 1 + fields.indexOf(what));
+      omit.add(research + 1 + fields.indexOf(why));
+    }
+  }
+  const empty = fields.indexOf("- How it compares to alternatives:");
+  if (empty >= 0 && fields[empty + 1] === "  - (none identified)" && fields[empty + 2]?.startsWith("- GitHub stars:")) {
+    omit.add(research + 1 + empty);
+    omit.add(research + 2 + empty);
+  }
+  if (rows.slice(links + 1, links + 4).join("\n") === "\n- (no links found)\n" &&
+      ["## Research evidence", "## Kickstarter guide"].includes(rows[links + 4])) {
+    for (let i = links; i < links + 4; i++) omit.add(i);
+  }
+  return rows.filter((_, index) => !omit.has(index)).join("\n");
+}
+
 export function getPublicFindingDetail(filename: string, aiMemoryDir = getAiMemoryDir()): PublicFindingDetail | null {
   const detail = getFindingDetail(filename, aiMemoryDir);
   if (!detail) return null;
   // getFindingDetail has already resolved duplicate and workflow relationships.
   const finding = toPublicFinding(detail.finding, loadAppliedMap(aiMemoryDir));
   if (!finding.publicStatus.publishable) return null;
-  const publicMarkdown = citeArchivedRoles(redactUrlSecrets(withoutPrivateSections(detail.markdown)), finding.source.platform);
+  const publicMarkdown = publicReadingCopy(
+    citeArchivedRoles(redactUrlSecrets(withoutPrivateSections(detail.markdown)), finding.source.platform),
+  );
   return {
     finding,
     markdown: publicMarkdown,

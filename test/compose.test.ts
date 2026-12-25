@@ -306,3 +306,27 @@ it("retains a bounded owner-only capture beyond the public excerpt", async () =>
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("uses one sentence for identical what and why fields and omits empty alternatives", async () => {
+  const { composeFinding } = await import("../src/compose.js");
+  const { body } = composeFinding({
+    extract: extractFixture,
+    research: { ...researchFixture, why: "  " + researchFixture.what, comparisons: [" "] },
+    implementation: implementationFixture,
+  });
+  expect(body.split("## TL;DR")[1].split("## What the post showed")[0].trim()).toBe(researchFixture.what);
+  expect(body).not.toMatch(/How it compares to alternatives|none identified/);
+  expect(body).toContain("GitHub stars: 32,000");
+  expect(body).toContain("This trial has not been run.");
+});
+
+it("does not conflate a claim with its limitation or drop sourced alternatives", async () => {
+  const { composeFinding } = await import("../src/compose.js");
+  const { body } = composeFinding({
+    extract: extractFixture,
+    research: { ...researchFixture, what: "The demo shows subtitles.", why: "The demo shows subtitles. It does not measure delay." },
+    implementation: implementationFixture,
+  });
+  expect(body.split("## TL;DR")[1].split("## What the post showed")[0]).toContain("It does not measure delay.");
+  expect(body).toContain("- How it compares to alternatives:\n  - Valibot\n  - Yup\n  - io-ts\n- GitHub stars:");
+});
