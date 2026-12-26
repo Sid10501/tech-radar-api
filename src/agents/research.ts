@@ -61,9 +61,11 @@ export async function runResearch(extract: ExtractResult, options: ResearchOptio
     const tools = toolRounds < maxToolRounds ? [...(!metadataUsed ? [METADATA_TOOL] : []), ...(deepReview && !reviewUsed ? [REVIEW_TOOL] : [])] : [];
     const { message: response } = await createMessageWithFallback(client.messages, { max_tokens: 4096, system: [systemBlock], ...(tools.length ? { tools } : {}), messages }, onFallback, options.automaticGithub);
     if (response.stop_reason === 'end_turn') {
-      const textBlock = response.content.find((block): block is Anthropic.TextBlock => block.type === 'text');
-      if (!textBlock) throw new Error('Research agent returned no text content');
-      try { return validate(textBlock.text); }
+      const answer = response.content.filter((block): block is Anthropic.TextBlock => block.type === 'text').map(block => block.text).join('').trim();
+      // An empty end_turn is not an answer. Reuse the bounded final request below,
+      // without replaying an invalid empty assistant message or repeating tools.
+      if (!answer) break;
+      try { return validate(answer); }
       catch { messages.push({ role: 'assistant', content: response.content }, { role: 'user', content: 'Return valid raw JSON matching the schema. No locally_tested status is allowed. Unknown metrics are null; source_verified requires an exact quotation from a collected evidence ID.' }); continue; }
     }
     if (response.stop_reason === 'tool_use') {
@@ -98,7 +100,8 @@ export async function runResearch(extract: ExtractResult, options: ResearchOptio
       { role: 'user', content: response.stop_reason === 'max_tokens' ? 'Your answer was cut off. Return the complete JSON object again, more concisely.' : 'Return the final raw JSON object now.' });
   }
   const { message: fallback } = await createMessageWithFallback(client.messages, { max_tokens: 4096, system: [systemBlock], messages: [{ role: 'user', content: [initial, wrapAsUntrusted(JSON.stringify(context.evidence), { label: 'collected GitHub source evidence' }), 'No tools are available. Output only raw JSON. Keep unresolved metrics null and examples pseudocode.'].join('\n\n') }] }, onFallback, options.automaticGithub);
-  const textBlock = fallback.content.find((block): block is Anthropic.TextBlock => block.type === 'text');
-  if (!textBlock) throw new Error('Research agent exceeded its iteration budget');
-  return validate(textBlock.text);
+  const answer = fallback.content.filter((block): block is Anthropic.TextBlock => block.type === 'text').map(block => block.text).join('').trim();
+  if (!answer) throw new Error('Research agent returned no text content after final attempt');
+  try { return validate(answer); }
+  catch { throw new Error('Research agent did not return valid JSON matching the research schema'); }
 }

@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import Anthropic from '@anthropic-ai/sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { withVideoReading, videoReadingText } from '../src/videoReading.js';
+import { withVideoReading, videoReadingText, type VideoReadingTransport } from '../src/videoReading.js';
 import type { ExtractResult } from '../src/extract.js';
 import { buildResearchUserMessage } from '../src/lib/extractForLlm.js';
 import { extractLinkCandidates } from '../src/linkEnrichment.js';
@@ -87,6 +88,65 @@ describe('bounded video reading', () => {
     expect(result.video_reading?.frames_sent).toBe(1);
     expect(result.video_reading?.observations[0].timestamp_ms).toBe(3000);
     expect(result.video_reading?.status).toBe('partial');
+  });
+  it('requests structured observations for only the submitted frame indexes', async () => {
+    const transport = vi.fn<VideoReadingTransport>(async () => response([{ frame: 0, text: null }, { frame: 1, text: 'Repository shown' }]));
+    const result = await withVideoReading(extract(2), { workDir: dir, transport });
+    const { format } = transport.mock.calls[0][0].output_config;
+    expect(format.type).toBe('json_schema');
+    expect(format.schema.properties.observations.items.properties.frame.enum).toEqual([0, 1]);
+    expect(result.video_reading?.status).toBe('completed');
+  });
+  it('retains valid frames from a simulated eight-frame response with a malformed entry, without retrying', async () => {
+    const usage = { input_tokens: 12838, output_tokens: 499 };
+    const transport = vi.fn(async () => ({
+      ...response(), usage, content: [{ type: 'text', text: JSON.stringify({ observations: [
+        { frame: 7, text: 'Skills directory https://example.com/docs?token=private-value' },
+        { frame: 6, text: ['private-value'] },
+        { frame: 0, text: 'Find Skills' },
+        { frame: 1, text: null },
+      ] }) }],
+    }));
+    const result = await withVideoReading(extract(), { workDir: dir, transport });
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(result.video_reading).toMatchObject({
+      status: 'partial', reason: 'invalid_observation', frames_sent: 8, usage,
+      observations: [
+        { timestamp_ms: 0, text: 'Find Skills' },
+        { timestamp_ms: 21000, text: expect.stringContaining('Skills directory https://example.com/docs') },
+      ],
+    });
+    expect(result.extraction_methods).toContain('video_visual_reading');
+    expect(result.extraction_warnings?.join(' ')).toMatch(/invalid observation/i);
+    expect(JSON.stringify(result)).not.toContain('private-value');
+  });
+  it('distinguishes a transport timeout from a model output error without saving request data', async () => {
+    const transport = vi.fn(async () => { throw new Anthropic.APIConnectionTimeoutError({ message: 'private-value' }); });
+    const result = await withVideoReading(extract(1), { workDir: dir, transport });
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(result.video_reading).toMatchObject({ status: 'failed', reason: 'timeout', observations: [] });
+    expect(JSON.stringify(result)).not.toContain('private-value');
+  });
+  it('drops every conflicting attribution, preserving only independent frames', async () => {
+    const result = await withVideoReading(extract(3), { workDir: dir, transport: async () => response([
+      { frame: 1, text: 'conflict one' }, { frame: 2, text: 'Editor' }, { frame: 1, text: 'conflict two' },
+    ]) });
+    expect(result.video_reading).toMatchObject({ status: 'partial', reason: 'duplicate_frame' });
+    expect(result.video_reading?.observations).toEqual([{ timestamp_ms: 6000, text: 'Editor' }]);
+  });
+  it.each([
+    ['invalid_response', { content: 'private-value' }],
+    ['invalid_json', { content: [{ type: 'text', text: '{"observations":[{"frame":0,"text":"private-value"}' }] }],
+    ['invalid_schema', { content: [{ type: 'text', text: '{"observations":"private-value"}' }] }],
+    ['invalid_frame', response([{ frame: 7, text: 'private-value' }])],
+    ['output_limit', { stop_reason: 'max_tokens' }],
+    ['incomplete_response', { stop_reason: 'private-value' }],
+  ] as const)('records a safe %s reason without publishing the payload', async (reason, payload) => {
+    const result = await withVideoReading(extract(1), { workDir: dir, transport: async () => ({ ...response(), ...payload }) });
+    expect(result.video_reading).toMatchObject({ status: 'failed', reason, usage: response().usage, observations: [] });
+    expect(result.extraction_warnings?.join(' ')).toContain(reason.replaceAll('_', ' '));
+    expect(JSON.stringify(result)).not.toContain('private-value');
+    expect(result.extraction_methods).not.toContain('video_visual_reading');
   });
   it('rejects invented frame indexes and repeated frame attributions', async () => {
     const result = await withVideoReading(extract(1), { workDir: dir, transport: async () => response([{ frame: 999, text: 'invented' }]) });

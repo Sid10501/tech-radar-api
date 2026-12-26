@@ -38,6 +38,12 @@ const implementationFixture = {
 };
 
 describe("composeFinding()", () => {
+  it("keeps multi-line Instagram metadata out of the heading and index", async () => {
+    const { composeFinding } = await import("../src/compose.js");
+    const finding = composeFinding({ extract: { ...extractFixture, title: "Creator | Topic\n## Links\n" + "a".repeat(1600) },
+      research: researchFixture, implementation: implementationFixture });
+    expect(finding.body.split("\n").slice(0,2)).toEqual(["# Creator | Topic", ""]);
+  });
   it("redacts credential URLs before deriving the public filename", async () => {
     const { composeFinding } = await import("../src/compose.js");
     const result = composeFinding({

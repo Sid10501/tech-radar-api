@@ -116,6 +116,18 @@ describe("runResearch()", () => {
     expect(typeof result.viability_signals.github_stars).toBe("number");
   });
 
+  it.each([[], [{ type: 'text', text: '   ' }]])('recovers an empty completion with one fresh, tool-free answer', async (...blocks) => {
+    const { default: Anthropic } = await import('@anthropic-ai/sdk');
+    const { runResearch } = await import('../../src/agents/research.js');
+    const create = vi.fn().mockResolvedValueOnce({stop_reason:'end_turn',content:blocks})
+      .mockResolvedValueOnce({stop_reason:'end_turn',content:[{type:'text',text:JSON.stringify(CANNED_RESEARCH)}]});
+    vi.mocked(Anthropic).mockImplementation(function () { return { messages: { create } } as unknown as InstanceType<typeof Anthropic>; });
+    expect((await runResearch(extractFixture)).what).toEqual(CANNED_RESEARCH.what);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1][0].tools).toBeUndefined();
+    expect(create.mock.calls[1][0].messages).toHaveLength(1);
+  });
+
   it('uses only visible social caption links for reported roles without additional lookups', async () => {
     const { default: Anthropic } = await import('@anthropic-ai/sdk');
     const { runResearch } = await import('../../src/agents/research.js');

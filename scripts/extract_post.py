@@ -1199,40 +1199,64 @@ def frame_sample_interval(duration_sec: float | None, max_frames: int) -> float:
     return max(2.0, minimum)
 
 
-def scene_sample_times(video_path: Path, times: list[float], interval: float, duration: float, timeout: float) -> list[float]:
-    """Avoid transition edges near uniform anchors without replacing the time coverage.
+def _screen_anchor(samples: list[tuple[float, float, float]], start: float, end: float, anchor: float) -> float:
+    """Prefer a short, detailed screen within this window, retaining the anchor on scrolls."""
+    cuts = [t for t, change, _ in samples if change > 0.1 and start < t < end]
+    if not cuts:
+        return anchor
+    scenes = list(zip([start, *cuts], [*cuts, end]))
+    # Opening cards can identify the project before a presenter or demo takes over.
+    if start == 0 and 0.5 <= cuts[0] <= 1.5 and cuts[0] < anchor:
+        return cuts[0] / 2
+    # If a cut coincides with a seek, capture the preceding shot (even a very
+    # brief one). Ignore adjacent spikes during a single multi-frame transition.
+    before, cut = min(scenes[:-1], key=lambda pair: abs(pair[1] - anchor))
+    if abs(cut - anchor) <= 0.2 + 1e-9 and cut - before >= 0.2 - 1e-9:
+        return (before + cut) / 2
 
-    A low-resolution scan is bounded to short videos and a fraction of the extraction
-    deadline. Cut timestamps are selection hints; saved assets still use decoded PTS.
-    """
+    # Fine horizontal detail is a cheap proxy for letters and browser chrome.
+    # Require sustained contrast well above the anchor, avoiding one-frame
+    # flashes. Prefer the closest qualifying shot to retain temporal coverage.
+    nearby = [detail for t, _, detail in samples if abs(t - anchor) <= 0.2]
+    if not nearby:
+        return anchor
+    threshold = max(2.0, 1.5 * sum(nearby) / len(nearby))
+    candidates = []
+    for left, right in scenes:
+        if left <= anchor < right or right - left < 0.6:
+            continue
+        values = [detail for t, _, detail in samples if left + 0.1 <= t < right - 0.1]
+        if values and sum(values) / len(values) > threshold:
+            candidates.append((left + right) / 2)
+    return min(candidates, key=lambda t: abs(t - anchor), default=anchor)
+
+
+def scene_sample_times(video_path: Path, times: list[float], interval: float, duration: float, timeout: float) -> list[float]:
+    """Bound the optional scan by time, pixels and frame count. Only saved frames supply PTS."""
     if duration > 120 or timeout <= 0:
         return times
+    # Detect cuts on the full thumbnail. Measure horizontal second differences
+    # above the lower third to favor text over keyboards and burned-in captions.
+    filters = (
+        "setpts=PTS-STARTPTS,fps=10,scale=240:160:flags=fast_bilinear,format=yuv420p,"
+        "select='gte(scene,0)',crop=iw:ih*0.7:0:0,convolution=0m='-1 2 -1':0mode=row:0bias=128,"
+        "lutyuv=y='abs(val-128)',signalstats,metadata=print:file=-"
+    )
     try:
         result = subprocess.run(
-            ["ffmpeg", "-hide_banner", "-loglevel", "info", "-nostdin", "-i", str(video_path),
-             "-map", "0:v:0", "-vf",
-             "setpts=PTS-STARTPTS,fps=10,scale=320:-1,select='gt(scene,0.1)',metadata=print:key=lavfi.scene_score",
-             "-an", "-f", "null", "-"],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=timeout,
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(video_path),
+             "-map", "0:v:0", "-vf", filters, "-frames:v", "1200", "-an", "-f", "null", "-"],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=timeout,
         )
-        cuts = [(float(t), float(score)) for t, score in re.findall(
-            r"pts_time:([0-9.]+)\s*\n[^\n]*lavfi.scene_score=([0-9.]+)", result.stderr)]
-        cuts = sorted((t, score) for t, score in cuts if 0 <= t < duration and math.isfinite(score))
+        samples = [(float(t), float(change), float(detail)) for t, change, detail in re.findall(
+            r"pts_time:([0-9.]+)\s+lavfi\.scene_score=([0-9.]+)[^:]*?lavfi\.signalstats\.YAVG=([0-9.]+)",
+            result.stdout)]
     except (OSError, ValueError, subprocess.SubprocessError):
         return times
-    selected = []
-    for index, midpoint in enumerate(times):
-        start, end = index * interval, min((index + 1) * interval, duration)
-        # Two scan steps allow for cut detection and seek rounding. Far-away
-        # scenes must not displace the uniform coverage anchor.
-        candidates = [t for t, _ in cuts if start < t < end and abs(t - midpoint) <= 0.2 + 1e-9]
-        if not candidates:
-            selected.append(midpoint)
-            continue
-        cut = min(candidates, key=lambda timestamp: abs(timestamp - midpoint))
-        previous_cut = max([t for t, _ in cuts if start < t < cut] + [start])
-        selected.append((previous_cut + cut) / 2)
-    return selected
+    if not samples or samples[-1][0] < duration - 0.3:
+        return times
+    return [_screen_anchor(samples, i * interval, min((i + 1) * interval, duration), t)
+            for i, t in enumerate(times)]
 
 
 def sample_video_frames(video_path: Path, out_dir: Path, duration_sec: float | None = None) -> tuple[list[dict], str | None]:
