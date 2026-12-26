@@ -23,6 +23,29 @@ describe("owner Telegram batch intake", () => {
     vi.clearAllMocks();
   });
 
+  it.each(["text", "caption"])("accepts an embedded social link in %s with the requested routing", async field => {
+    const url = "https://youtu.be/VideoA";
+    const entities = [{ type: "text_link", url }, { type: "text_link", url }];
+    const message = { ...owner, [field]: "/stock watch this", [field === "text" ? "entities" : "caption_entities"]: entities };
+    await handleTelegramUpdate({ message }, { send, runPipeline: start });
+    expect(start).toHaveBeenCalledExactlyOnceWith(url, expect.objectContaining({ intent: "finance" }));
+  });
+
+  it.each(["https://youtu.be/second", "/batch run https://youtu.be/second", "/retry watch"])("never silently drops or force-runs an embedded link with %s", async text => {
+    const message = { ...owner, text, entities: [{ type: "text_link", url: "https://youtu.be/first" }] };
+    await handleTelegramUpdate({ message }, { send, runPipeline: start });
+    expect(start).not.toHaveBeenCalled();
+    expect(responses()).toContain("Nothing queued");
+    expect(responses()).not.toContain("youtu.be");
+  });
+
+  it.each(["https://127.0.0.1/", "https://youtu.be/first?token=private", "https://x.com.invalid/a", "https://user:pass@youtu.be/first"])("ignores unsafe hidden targets %s", async url => {
+    const message = { ...owner, text: "watch", entities: [{ type: "text_link", url }] };
+    await handleTelegramUpdate({ message }, { send, runPipeline: start });
+    expect(start).not.toHaveBeenCalled();
+    expect(responses()).not.toContain(url);
+  });
+
   it("previews canonical duplicates and invalid links without registering anything", async () => {
     await submit("/batch@RadarBot\nhttps://youtu.be/videoA?si=one\nhttps://www.youtube.com/watch?v=videoA\ninvalid");
     expect(start).not.toHaveBeenCalled();
