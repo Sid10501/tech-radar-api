@@ -853,3 +853,17 @@ describe("run registration and recovery", () => {
     } finally { delete process.env["RUN_STATE_DIR"]; delete process.env["MEDIA_UPLOAD_DIR"]; fs.rmSync(root, { recursive: true, force: true }); }
   });
 });
+
+it("ignores a misread copy paste shortcut while preserving a separate Visa reference", () => {
+  const visual_text = "38C / $V / 8A work inside Windows apps";
+  for (const caption of ["GitHub", "GitHub NYSE: V"]) {
+    const evidence = buildSocialVideoEvidence({
+      extract: { ...enriched, visual_text, caption, transcript: null, hashtags: [] },
+      classification: { category: "mixed", confidence: 0.9, reasons: ["test"] },
+      runId: "ocr-shortcut", canonicalUrl: "https://example.com/shortcut", origin: {channel:"api"},
+    });
+    const matches = evidence.financeClaims.securities.filter(s => s.symbol === "V");
+    expect(matches.map(s => s.exchange)).toEqual(caption === "GitHub" ? [] : ["NYSE"]);
+    expect(evidence.visualTexts[0]?.text).toBe(visual_text);
+  }
+});

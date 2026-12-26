@@ -21,6 +21,7 @@ import { childArtifactInboxRows } from "./lib/linkedArtifactIntake.js";
 import {
   canonicalizeSocialUrl,
   classifySocialVideo,
+  marketSignalText,
   type SocialVideoClassification,
   type SocialVideoIntent,
   type SocialVideoModelClassifier,
@@ -1001,9 +1002,10 @@ function extractSecurityMentions(sources: Array<{ text: string }>, context?: { v
   const text = sources.map((source) => source.text).join("\n");
   const bySymbol = new Map<string, { symbol: string; exchange?: string; companyName?: string; assetType: "stock" | "etf" | "unsupported"; confidence: number }>();
   for (const source of sources) {
+    const signal = marketSignalText(source.text);
     const matches = [
-      ...source.text.matchAll(/\$([A-Z][A-Z0-9.-]{0,9})\b/g),
-      ...source.text.matchAll(/\b(NASDAQ|NYSE|TSX|ASX|LSE)\s*:\s*([A-Z][A-Z0-9.-]{0,9})\b/g),
+      ...signal.matchAll(/\$([A-Z][A-Z0-9.-]{0,9})\b/g),
+      ...signal.matchAll(/\b(NASDAQ|NYSE|TSX|ASX|LSE)\s*:\s*([A-Z][A-Z0-9.-]{0,9})\b/g),
     ];
     for (const match of matches) {
       const symbol = (match[2] ?? match[1]).toUpperCase();

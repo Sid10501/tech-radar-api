@@ -161,3 +161,11 @@ describe("router model output contract", () => {
     await expect(classifySocialVideo(baseExtract)).resolves.toMatchObject({ category: "needs_review", confidence: 0 });
   });
 });
+
+it.each(["App.tsx Publish", "src/components/Button.tsx:42", "38C / $V / 8A work inside Windows apps"])("keeps programming and OCR shortcuts out of market signals: %s", async (example) => {
+  const extract = { ...baseExtract, caption: "GitHub developer tool", visual_text: example };
+  expect((await classifySocialVideo(extract, "auto", vi.fn())).category).toBe("technology");
+  for (const real of ["TSX: H", "$V", "NYSE: V", "ENB.TSX"]) {
+    expect((await classifySocialVideo({ ...extract, caption: "GitHub API " + real }, "auto", vi.fn())).category).toBe("mixed");
+  }
+});

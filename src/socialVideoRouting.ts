@@ -13,6 +13,14 @@ export interface SocialVideoClassification {
 }
 export type SocialVideoModelClassifier = (extract: ExtractResult) => Promise<SocialVideoClassification>;
 
+// Filter file extensions and OCR of a copy/paste/select-all shortcut row only
+// during classification and ticker recognition. Preserve the original evidence.
+export function marketSignalText(text: string): string {
+  return text
+    .replace(/\b[\w-]+\.tsx\b(?!\s*:\s*[A-Z])/g, " ")
+    .replace(/(?:\b[38]{1,2}|⌘)C\s*\/\s*\$V\s*\/\s*(?:[38]{1,2}|⌘)A\b/g, " ");
+}
+
 const CASHTAG = /\$[A-Z]{1,6}\b/;
 const FINANCE_SIGNALS = [
   CASHTAG,
@@ -71,9 +79,9 @@ export async function classifySocialVideo(
   fallback: SocialVideoModelClassifier = classifyWithRouterModel,
 ): Promise<SocialVideoClassification> {
   if (intent !== "auto") return { category: intent, confidence: 1, reasons: [`explicit ${intent} intent`] };
-  const combined = [extract.title, extract.caption, extract.transcript, extract.visual_text, videoReadingText(extract), ...(extract.hashtags ?? [])]
+  const combined = marketSignalText([extract.title, extract.caption, extract.transcript, extract.visual_text, videoReadingText(extract), ...(extract.hashtags ?? [])]
     .filter(Boolean)
-    .join("\n");
+    .join("\n"));
   const technology = TECHNOLOGY_SIGNALS.reduce((score, signal) => score + Number(signal.test(combined)), 0);
   const financeText = technology && !CASHTAG.test(combined) ? withoutIncidentalFinancePhrases(combined) : combined;
   const finance = FINANCE_SIGNALS.reduce((score, signal) => score + Number(signal.test(financeText)), 0);
