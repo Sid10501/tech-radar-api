@@ -4,9 +4,12 @@ import { githubRepo } from "./researchGrounding.js";
 
 export type PublicAlternative = { name: string; url: string; reason: string };
 
-interface Workflow {
+interface Reference {
   matches: RegExp[];
   guide: PublicAlternative;
+}
+
+interface Workflow extends Reference {
   query: string;
   description: RegExp[];
   lead: string;
@@ -73,7 +76,123 @@ const workflows: Workflow[] = [
   },
 ];
 
-function matchWorkflow(source: ExtractResult): Workflow | undefined {
+// A targeted reading list can answer a question without a remote search.
+// Require context in addition to a product name. Never infer a DM destination.
+const references: Reference[] = [
+  {
+    matches: [
+      /\bphonebox\b/i,
+      /\bandroid\b/i,
+      /\b(?:panel|widgets?|computer)\b/i,
+    ],
+    guide: {
+      name: "Ersin Koç · PhoneBox",
+      url: "https://github.com/ersinkoc/phonebox",
+      reason:
+        "The project describes turning an Android phone into a desk panel. Check which computer platforms it supports before repurposing a phone.",
+    },
+  },
+  {
+    matches: [
+      /\bauto[ -]ontology\b/i,
+      /\bnvidia\b/i,
+      /\b(?:agents?|semantic layer)\b/i,
+    ],
+    guide: {
+      name: "NVIDIA · Auto Ontology",
+      url: "https://github.com/NVIDIA/auto-ontology",
+      reason:
+        "The README explains how agents connect business terms to database fields. Try defining whether revenue includes refunds, then check the answer against a hand calculation.",
+    },
+  },
+  {
+    matches: [/\bobscura\b/i, /\bbrowser\b/i, /\b(?:ai|agents?|headless)\b/i],
+    guide: {
+      name: "Obscura browser",
+      url: "https://github.com/h4ckf0r0day/obscura",
+      reason:
+        "The README describes a browser for automated tasks. Before trusting a speed claim, compare whether both browsers return the same text from a public page.",
+    },
+  },
+  {
+    matches: [
+      /\bhermes[ -]agent\b/i,
+      /\b(?:setup|skills?|nous research|autonomous)\b/i,
+    ],
+    guide: {
+      name: "Nous Research · Hermes Agent",
+      url: "https://github.com/NousResearch/hermes-agent",
+      reason:
+        "The project explains how Hermes turns repeated tasks into skills. Compare its documented setup with the steps in the post before giving it access to any accounts.",
+    },
+  },
+  {
+    matches: [
+      /\bopenworker\b/i,
+      /\b(?:ai coworker|andrew ng|agent harness)\b/i,
+    ],
+    guide: {
+      name: "OpenWorker",
+      url: "https://github.com/andrewyng/openworker",
+      reason:
+        "The README distinguishes the desktop app from the developer kit. For a first test, ask the app to turn fictional meeting notes into a brief and check for invented decisions.",
+    },
+  },
+  {
+    matches: [
+      /\bsystem design\b/i,
+      /\b(?:sharding|load balancing|scalability|consistent hashing)\b/i,
+      /\b(?:learn|course|lessons?|study|interview)\b/i,
+    ],
+    guide: {
+      name: "The System Design Primer",
+      url: "https://github.com/donnemartin/system-design-primer",
+      reason:
+        "The primer explains design trade-offs. Sketch how a request reaches one of two servers, then use the load balancing section to check what happens when one fails.",
+    },
+  },
+  {
+    matches: [
+      /\bclaude certified architect\b/i,
+      /\b(?:study guide|practice questions|exam)\b/i,
+    ],
+    guide: {
+      name: "Claude certification practice guide",
+      url: "https://github.com/paullarionov/claude-certified-architect",
+      reason:
+        "This community study guide includes practice questions and explanations. Try five questions, then check any disputed answers against Anthropic’s own documentation.",
+    },
+  },
+  {
+    matches: [
+      /\bui\b/i,
+      /\b(?:component|pre[ -]?built|ui) librar(?:y|ies)\b/i,
+      /\b(?:customiz\w*|reus\w*|components?)\b/i,
+    ],
+    guide: {
+      name: "shadcn/ui",
+      url: "https://github.com/shadcn-ui/ui",
+      reason:
+        "The project offers components you can customize. Try a dialog from the docs and check whether Escape closes it and focus returns to the button that opened it.",
+    },
+  },
+  {
+    matches: [
+      /\blaunch(?:es|ing)?\b/i,
+      /\b(?:announcement post|product hunt|product launch|launch checklist|waitlist)\b/i,
+    ],
+    guide: {
+      name: "Corey Haines · Launch Strategy",
+      url: "https://github.com/coreyhaines31/marketingskills/blob/main/skills/launch/SKILL.md",
+      reason:
+        "Read the launch checklist and pick one audience, one channel and one action. Count signups from that channel before expanding the campaign.",
+    },
+  },
+];
+
+function matchWorkflow(
+  source: ExtractResult,
+): Reference | Workflow | undefined {
   if (
     source.status === "failed" ||
     !["instagram", "tiktok", "youtube"].includes(source.platform)
@@ -100,7 +219,7 @@ function matchWorkflow(source: ExtractResult): Workflow | undefined {
     if (INJECTION_PATTERNS.some((re) => re.test(text))) continue;
     for (let i = 0; i < text.length; i += 240) {
       const snippet = text.slice(i, i + 480);
-      const workflow = workflows.find((w) =>
+      const workflow = [...references, ...workflows].find((w) =>
         w.matches.every((re) => re.test(snippet)),
       );
       if (workflow) return workflow;
@@ -187,6 +306,7 @@ export async function discoverPublicAlternatives(
   const workflow = matchWorkflow(extract);
   if (!workflow) return [];
   const alternatives = [{ ...workflow.guide }];
+  if (!("query" in workflow)) return alternatives;
   const params = new URLSearchParams({
     q: workflow.query + " in:description is:public archived:false fork:false",
     sort: "stars",
