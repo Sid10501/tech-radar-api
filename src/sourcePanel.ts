@@ -2,6 +2,7 @@ export const SOURCE_PANEL = String.raw`
 <details class="panel" id="inbox" style="overflow-wrap:anywhere">
   <summary><strong>Research inbox</strong> · Newsletters and X</summary>
   <p id="sourceStatus" role="status" aria-live="polite"></p>
+  <p class="hint" id="sourceBudget"></p>
   <div id="sourceGroups"></div>
   <details><summary>Search public posts on X</summary>
     <p id="xState"></p>
@@ -77,6 +78,9 @@ function addSourceGroup(group,index){
 async function showSources(){
   try{
     const data=await api('/api/lab/inbox'), x=data.x;
+    const dollars=cents=>'$'+(cents/100).toFixed(2);
+    const budget=data.budget;
+    el('sourceBudget').textContent=budget.month+' UTC · '+dollars(budget.reserved)+' of '+dollars(budget.limit)+' USD reserved for drafts, X and automatic GitHub follow-ups. Provider charges may differ.';
     const count=data.groups.filter(g=>g.question).length;
     sourceStatus.textContent=data.total+' saved · '+count+(count===1?' suggested test. ':' suggested tests. ')+(data.mailEnabled?'Newsletter intake enabled.':'Newsletter intake off.');
     el('sourceGroups').replaceChildren();

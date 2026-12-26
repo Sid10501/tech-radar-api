@@ -47,3 +47,11 @@ The service checks hourly, starting on launch. At or after the chosen hour it ca
 ## Private storage
 
 The inbox stores up to 300 entries under `LAB_STATE_DIR/inbox`. Entries expire 14 days after their source date. Expired items are hidden on read, then removed from disk during the next update or hourly sweep while the service runs. The store includes short text, sender domains or public authors, post links, the latest search status, and hashes for deduplication and delivery. Protect the volume and any backups. Clearing it also clears daily reservations and dismissal history.
+
+## Monthly allowance for new automation
+
+The owner inbox shows USD reserves for the current UTC month. Set `AUTOMATION_MONTHLY_CENTS` to a whole number from 0 through 2000. The default and maximum are 2000 ($20). Zero pauses new billable requests. Use a single API writer and preserve the Lab volume. This allowance covers the planner, X and follow-up GitHub research, including manually requested X searches and idea drafts. Existing direct research, hosting and separate weekly GitHub Actions are outside this additional allowance.
+
+Each X request reserves 25 cents for a single page of up to ten posts and ten authors. Each Claude request reserves at least 25 cents, with a larger hold for long requests. The planner and automatic GitHub agents accept Sonnet 4.6 and Haiku 4.5 only. Each fallback requires its own reservation. Failed calls retain the reservation. If a provider changes rates, review the bounds before enabling it. These are conservative estimates rather than invoice data. Keep provider-side limits enabled and disable automatic credit purchases.
+
+Check [X read rates](https://docs.x.com/x-api/getting-started/pricing) and [Claude rates](https://platform.claude.com/docs/en/about-claude/pricing) before changing models or page sizes.

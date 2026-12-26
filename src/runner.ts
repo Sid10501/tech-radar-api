@@ -623,8 +623,8 @@ async function executeRegisteredPipeline(run: Run, opts: RunPipelineOptions): Pr
         const implementationMemoryDir = configuredAiMemoryDir && fs.existsSync(path.join(configuredAiMemoryDir, "GLOBAL_MEMORY.md"))
           ? configuredAiMemoryDir
           : localDir;
-        const researchResult = await runResearch(sharedExtract, { memoryDir: implementationMemoryDir });
-        const implementationResult = await runImplementation(sharedExtract, researchResult, implementationMemoryDir);
+        const researchResult = await runResearch(sharedExtract, { memoryDir: implementationMemoryDir, ...(githubChild ? {automaticGithub:true} : {}) });
+        const implementationResult = await runImplementation(sharedExtract, researchResult, implementationMemoryDir, githubChild);
         const composed = composeFinding({ extract: sharedExtract, research: researchResult, implementation: implementationResult });
         const write = await activeRepo.writeFindingForSource({ sourceUrl: url, filename: composed.filename, body: composed.body, date: today });
         preservedCoverage = !!write.preservedCoverage;

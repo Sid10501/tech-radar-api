@@ -20,7 +20,7 @@ const REVIEW_TOOL: Anthropic.Tool = {
   name: 'github_review', description: 'Opt-in deeper review: retrieve bounded current README, three releases and three issue records for the identified primary repository. No code is executed.',
   input_schema: { type: 'object', properties: { repo: { type: 'string', description: 'Identified GitHub owner/name' } }, required: ['repo'] },
 };
-export interface ResearchOptions { memoryDir?: string; deepReview?: boolean }
+export interface ResearchOptions { automaticGithub?: boolean; memoryDir?: string; deepReview?: boolean }
 
 export async function runResearch(extract: ExtractResult, options: ResearchOptions = {}): Promise<ResearchOutput> {
   const client = new Anthropic();
@@ -59,7 +59,7 @@ export async function runResearch(extract: ExtractResult, options: ResearchOptio
   }
   for (let iteration = 0; iteration < 10; iteration++) {
     const tools = toolRounds < maxToolRounds ? [...(!metadataUsed ? [METADATA_TOOL] : []), ...(deepReview && !reviewUsed ? [REVIEW_TOOL] : [])] : [];
-    const { message: response } = await createMessageWithFallback(client.messages, { max_tokens: 4096, system: [systemBlock], ...(tools.length ? { tools } : {}), messages }, onFallback);
+    const { message: response } = await createMessageWithFallback(client.messages, { max_tokens: 4096, system: [systemBlock], ...(tools.length ? { tools } : {}), messages }, onFallback, options.automaticGithub);
     if (response.stop_reason === 'end_turn') {
       const textBlock = response.content.find((block): block is Anthropic.TextBlock => block.type === 'text');
       if (!textBlock) throw new Error('Research agent returned no text content');
@@ -97,7 +97,7 @@ export async function runResearch(extract: ExtractResult, options: ResearchOptio
     messages.push({ role: 'assistant', content: response.content.length ? response.content : [{ type: 'text', text: '(no output)' }] },
       { role: 'user', content: response.stop_reason === 'max_tokens' ? 'Your answer was cut off. Return the complete JSON object again, more concisely.' : 'Return the final raw JSON object now.' });
   }
-  const { message: fallback } = await createMessageWithFallback(client.messages, { max_tokens: 4096, system: [systemBlock], messages: [{ role: 'user', content: [initial, wrapAsUntrusted(JSON.stringify(context.evidence), { label: 'collected GitHub source evidence' }), 'No tools are available. Output only raw JSON. Keep unresolved metrics null and examples pseudocode.'].join('\n\n') }] }, onFallback);
+  const { message: fallback } = await createMessageWithFallback(client.messages, { max_tokens: 4096, system: [systemBlock], messages: [{ role: 'user', content: [initial, wrapAsUntrusted(JSON.stringify(context.evidence), { label: 'collected GitHub source evidence' }), 'No tools are available. Output only raw JSON. Keep unresolved metrics null and examples pseudocode.'].join('\n\n') }] }, onFallback, options.automaticGithub);
   const textBlock = fallback.content.find((block): block is Anthropic.TextBlock => block.type === 'text');
   if (!textBlock) throw new Error('Research agent exceeded its iteration budget');
   return validate(textBlock.text);

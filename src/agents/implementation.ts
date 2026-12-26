@@ -121,6 +121,7 @@ export async function runImplementation(
   extract: ExtractResult,
   research: ResearchOutput,
   memoryDir?: string,
+  automaticGithub = false,
 ): Promise<ImplementationOutput> {
   const client = new Anthropic();
   const ownerName = process.env["OWNER_NAME"] ?? "the developer";
@@ -168,7 +169,7 @@ export async function runImplementation(
       // Keep tool definitions so earlier tool_use blocks stay valid, but stop new calls once over budget.
       ...(toolsExhausted ? { tool_choice: { type: "none" as const } } : {}),
       messages,
-    });
+    }, undefined, automaticGithub);
 
     if (response.stop_reason === "tool_use" && !toolsExhausted) {
       toolRounds++;
