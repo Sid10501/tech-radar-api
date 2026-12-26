@@ -1631,6 +1631,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         sectionPanel("Workflow audit", d.sections.workflow),
         sectionPanel("What it is", d.sections.research || d.sections.tldr || f.summary),
         sectionPanel("Links", d.sections.links),
+        sectionPanel("Public alternatives", d.sections.publicAlternatives || ""),
         sectionPanel("How to try it", d.sections.kickstarter),
         personal ? sectionPanel("Fit for Sid", d.sections.fit) : "",
         sectionPanel("Source coverage", d.sections.coverage || ""),

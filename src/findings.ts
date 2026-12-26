@@ -158,6 +158,7 @@ export interface FindingDetail {
     research: string;
     links: string;
     kickstarter: string;
+    publicAlternatives?: string;
     extendedCapture?: string;
     fit: string;
     implementation: string;
@@ -179,6 +180,7 @@ export interface PublicFindingDetail {
     research: string;
     links: string;
     kickstarter: string;
+    publicAlternatives?: string;
     childArtifacts: string;
     retryHistory: string;
     extractionWarnings: string;
@@ -197,7 +199,10 @@ function textBetween(body: string, heading: string): string {
   if (!match) return "";
   const tail = body.slice(match.index + match[0].length);
   const nextHeading = TEMPLATE_SECTION_HEADING.exec(tail);
-  return (nextHeading ? tail.slice(0, nextHeading.index) : tail).trim();
+  const section = nextHeading ? tail.slice(0, nextHeading.index) : tail;
+  // Only split this heading in a guide. It must never end a private section
+  // such as a transcript containing a literal "## Public alternatives".
+  return (heading === "Kickstarter guide" ? section.split(/^## Public alternatives\s*$/m, 1)[0] : section).trim();
 }
 
 function stripMarkdown(value: string): string {
@@ -804,7 +809,9 @@ export function parseFindingMarkdown(filename: string, markdown: string): Findin
   const saved = normalizeSavedDate(markdown.match(/^\*\*Saved:\*\*\s*(.+)$/m)?.[1]);
   const tags = parseTags(markdown.match(/^\*\*Tags:\*\*\s*(.+)$/m)?.[1]);
   const tldr = textBetween(markdown, "TL;DR");
-  const publicBody = citeArchivedRoles(withoutPrivateSections(markdown), platform);
+  // Independent reading recommendations must not improve capture quality or
+  // make two different posts duplicates just because they share a suggestion.
+  const publicBody = citeArchivedRoles(removeTemplateSections(withoutPrivateSections(markdown), "Public alternatives"), platform);
   const shown = textBetween(publicBody, "What the post showed");
   const targetProject = decodeEntities(markdown.match(/^- Target project:\s*(.+)$/m)?.[1]?.trim() || "unknown");
   const verdict = markdown.match(/^- Verdict:\s*`?([^`\n]+)`?/m)?.[1]?.trim() || "unknown";
@@ -1097,7 +1104,7 @@ function publicArtifactDuplicateKey(markdown: string, sourceUrl: string | null):
   const sourceKey = sourceUrl && normalizeGithubArtifactKey(sourceUrl);
   if (sourceKey) return sourceKey;
 
-  const publicText = withoutPrivateSections(markdown);
+  const publicText = removeTemplateSections(withoutPrivateSections(markdown), "Public alternatives");
   const links = textBetween(publicText, "Links");
   const listed = [...githubUrls(links), ...githubUrls(textBetween(publicText, "Source coverage"))];
   const candidates = listed.length ? listed : githubUrls(publicText);
@@ -1257,6 +1264,7 @@ export function getFindingDetail(filename: string, aiMemoryDir = getAiMemoryDir(
       research: textBetween(markdown, "What it actually is"),
       links: textBetween(markdown, "Links"),
       kickstarter: textBetween(markdown, "Kickstarter guide"),
+      publicAlternatives: textBetween(markdown, "Public alternatives"),
       extendedCapture: textBetween(markdown, "Extended capture"),
       fit: textBetween(markdown, "Fit for Sid"),
       implementation: textBetween(markdown, "Implementation Idea"),
@@ -1327,6 +1335,7 @@ export function getPublicFindingDetail(filename: string, aiMemoryDir = getAiMemo
       research: textBetween(publicMarkdown, "What it actually is"),
       links: textBetween(publicMarkdown, "Links"),
       kickstarter: textBetween(publicMarkdown, "Kickstarter guide"),
+      publicAlternatives: textBetween(publicMarkdown, "Public alternatives"),
       childArtifacts: textBetween(publicMarkdown, "Child Artifact Intake Status"),
       retryHistory: textBetween(publicMarkdown, "Retry history"),
       extractionWarnings: markerText(textBetween(publicMarkdown, "What the post showed"), "Extraction warnings:"),
