@@ -54,4 +54,17 @@ describe("implementation agent step budget", () => {
     const second = create.mock.calls[1][0];
     expect(second.messages.at(-1)).toMatchObject({ role: "user", content: expect.stringContaining("cut off") });
   });
+
+  it("keeps a failed optional memory lookup out of the saved error and completes the analysis", async () => {
+    const { readAiMemory } = await import("../../src/tools/ai_memory.js");
+    vi.mocked(readAiMemory).mockRejectedValueOnce(new Error("ENOENT /private/secret-file"));
+    create.mockReset().mockResolvedValueOnce(toolTurn(1)).mockResolvedValueOnce({
+      stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(answer) }],
+    });
+    const { runImplementation } = await import("../../src/agents/implementation.js");
+    expect((await runImplementation(extract, research as never, "/tmp")).target_project).toBe("Cross-Tax");
+    const feedback = create.mock.calls[1][0].messages[2].content[0];
+    expect(feedback).toMatchObject({ type: "tool_result", tool_use_id: "t1", is_error: true });
+    expect(feedback.content).not.toContain("secret-file");
+  });
 });

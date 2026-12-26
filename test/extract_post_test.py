@@ -346,3 +346,56 @@ def test_tiktok_oembed_preserves_creator_description(monkeypatch, tmp_path):
     assert result["caption"] == "Try this #demo https://example.com/demo"
     assert result["hashtags"] == ["demo"]
     assert "tiktok:oembed-title" in result["extraction_methods"]
+
+
+def test_screen_anchor_prefers_nearest_detailed_shot_and_resists_transition_flashes():
+    # Two sustained text panels, a plain presenter, and a bright single-frame flash.
+    samples = [(i / 10, 0.4 if i in (10, 20, 28, 29, 50) else 0,
+                12 if i < 10 or 20 <= i < 28 else 80 if i == 29 else 4)
+               for i in range(60)]
+    assert extract_post._screen_anchor(samples, 0, 6, 3.5) == 0.5  # opening card
+    assert extract_post._screen_anchor(samples, 1, 6, 3.5) == 2.4
+    assert extract_post._screen_anchor(samples, 2.8, 6, 3.5) == 3.5
+
+
+def test_screen_anchor_keeps_scrolling_coverage_without_distinct_shots():
+    samples = [(i / 10, 0.02, i % 20) for i in range(80)]
+    assert extract_post._screen_anchor(samples, 0, 4, 2) == 2
+    assert extract_post._screen_anchor(samples, 4, 8, 6) == 6
+
+
+def test_screen_scan_falls_back_for_timeout_incomplete_data_and_long_video(monkeypatch):
+    from subprocess import TimeoutExpired
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    anchors = [2.0, 6.0]
+    scan = Mock(side_effect=TimeoutExpired("ffmpeg", 1))
+    monkeypatch.setattr(extract_post.subprocess, "run", scan)
+    assert extract_post.scene_sample_times(Path("clip"), anchors, 4, 8, 1) == anchors
+    assert scan.call_args.kwargs["timeout"] == 1
+    scan.side_effect = None
+    scan.return_value = SimpleNamespace(stdout="pts_time:1\nlavfi.scene_score=0.4\nlavfi.signalstats.YAVG=9\n")
+    assert extract_post.scene_sample_times(Path("clip"), anchors, 4, 8, 1) == anchors
+    scan.reset_mock()
+    for duration, timeout in [(121, 5), (8, 0)]:
+        assert extract_post.scene_sample_times(Path("clip"), anchors, 4, duration, timeout) == anchors
+    scan.assert_not_called()
+
+
+def test_screen_scan_detects_detailed_panel_away_from_midpoint(tmp_path):
+    import shutil
+    import subprocess
+
+    if not shutil.which("ffmpeg"):
+        import pytest
+        pytest.skip("requires ffmpeg")
+    video = tmp_path / "screen.mkv"
+    subprocess.run([
+        "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=240x160:r=10:d=8",
+        "-vf", "drawgrid=w=6:h=12:t=2:c=white:enable='between(t,2.7,3.6)'",
+        "-c:v", "ffv1", str(video),
+    ], check=True, timeout=10)
+    times = extract_post.scene_sample_times(video, [2, 6], 4, 8, 5)
+    assert 2.8 < times[0] < 3.5
+    assert times[1] == 6

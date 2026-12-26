@@ -617,6 +617,7 @@ async function executeRegisteredPipeline(run: Run, opts: RunPipelineOptions): Pr
     let preservedCoverage = false;
     let findingFilename = "";
     const activeRepo = repo;
+    let technologyStage: "research" | "implementation" | "composition" | "archive" = "research";
 
     const routed = await routeEnrichedExtract(enrichedExtract, run.intent ?? "technology", {
       classifier: opts.classifier,
@@ -625,16 +626,19 @@ async function executeRegisteredPipeline(run: Run, opts: RunPipelineOptions): Pr
           ? configuredAiMemoryDir
           : localDir;
         const researchResult = await runResearch(sharedExtract, { memoryDir: implementationMemoryDir, ...(githubChild ? {automaticGithub:true} : {}) });
+        technologyStage = "implementation";
         const implementationResult = await runImplementation(sharedExtract, researchResult, implementationMemoryDir, githubChild);
+        technologyStage = "composition";
         const publicAlternatives = researchResult.identity?.status === "unresolved" &&
           !researchResult.links.github && !researchResult.links.docs && !researchResult.links.npm
           ? await discoverPublicAlternatives(sharedExtract).catch(() => [])
           : [];
         const composed = composeFinding({ extract: sharedExtract, research: researchResult, implementation: implementationResult, publicAlternatives });
+        technologyStage = "archive";
         const write = await activeRepo.writeFindingForSource({ sourceUrl: url, filename: composed.filename, body: composed.body, date: today });
         preservedCoverage = !!write.preservedCoverage;
         if (!preservedCoverage) {
-          await activeRepo.updateIndex({ date: today, title: sharedExtract.title ?? write.filename, finding: write.filename, targetProject: implementationResult.target_project });
+          await activeRepo.updateIndex({ date: today, title: composed.body.split("\n", 1)[0].replace(/^# /, "") || write.filename, finding: write.filename, targetProject: implementationResult.target_project });
           if (!run.childIntake) {
             for (const row of childArtifactInboxRows(sharedExtract, { date: today, parentFinding: write.filename })) {
               if (await activeRepo.updateInboxIfMissing(row)) children.push(row);
@@ -690,7 +694,7 @@ async function executeRegisteredPipeline(run: Run, opts: RunPipelineOptions): Pr
     const requestedFinance = routed.classification.category === "finance" || routed.classification.category === "mixed";
     run.classification = routed.classification;
     run.processedBranches = [routed.technology !== undefined ? "technology" : undefined, routed.finance !== undefined ? "finance" : undefined].filter((branch): branch is "technology" | "finance" => Boolean(branch));
-    const branchErrors = Object.entries(routed.branchErrors ?? {}).map(([branch, message]) => routedFailureSummary(branch, message));
+    const branchErrors = Object.entries(routed.branchErrors ?? {}).map(([branch, message]) => routedFailureSummary(branch, message, technologyStage));
     const noRoutedBranch = ["other", "needs_review"].includes(routed.classification.category);
     const hasFinance = Boolean(routed.finance);
     const terminalFinanceStatus = routed.finance ? stockBotTerminalRunStatus(routed.finance, run.id) : undefined;
@@ -823,7 +827,7 @@ export function describeRunFailure(err: unknown): string {
 }
 
 // Only allow known diagnostic categories into the shared ledger and notifications.
-function routedFailureSummary(branch: string, message: string): string {
+function routedFailureSummary(branch: string, message: string, stage: string): string {
   if (branch === "finance") {
     const http = /^StockBot returned HTTP ([45]\d{2})$/.exec(message);
     if (http) return `StockBot handoff failed (HTTP ${http[1]})`;
@@ -837,7 +841,7 @@ function routedFailureSummary(branch: string, message: string): string {
   if (/overloaded|\b5\d\d\b.*"type":"error"|api_error|Connection error/i.test(message)) return "Technology branch failed (provider overloaded or unavailable)";
   if (/did not return valid JSON|iteration budget|returned no text content|exceeded \d+ iterations/i.test(message)) return "Technology branch failed (agent did not produce a valid answer)";
   if (/^GitHub|github\.com|GitHub API/i.test(message)) return "Technology branch failed (GitHub lookup error)";
-  return "Technology branch failed";
+  return `Technology branch failed (${stage})`;
 }
 
 interface RouteHandlers {

@@ -24,7 +24,8 @@ export function composeFinding(input: {
   const { extract, research, implementation } = input;
 
   const date = extract.upload_date ?? new Date().toISOString().slice(0, 10);
-  const title = extract.title == null ? redactUrlSecrets(research.what).slice(0, 60) : redactUrlSecrets(extract.title);
+  const title = redactUrlSecrets(extract.title ?? '').split(/[\r\n]/, 1)[0].trim().slice(0, 180)
+    || redactUrlSecrets(research.what).replace(/\s+/g, ' ').trim().slice(0, 60);
   const filename = findingFilename(title, date);
 
   const tags = [

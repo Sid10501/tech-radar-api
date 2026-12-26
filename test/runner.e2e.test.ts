@@ -281,6 +281,25 @@ describe("runPipeline()", () => {
     }
   });
 
+  it("records the failing research stage without exposing a raw error", async () => {
+    const url = "https://www.instagram.com/reel/failed-research/";
+    const fixture = JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, "extract_youtube.json"), "utf8"));
+    vi.doMock("../src/extract.js", () => ({ extract: async () => ({ ...fixture, url }) }));
+    vi.doMock("../src/linkEnrichment.js", () => ({ enrichLinksFromExtract: async () => ({ confirmed: {}, candidates: [] }) }));
+    vi.doMock("../src/agents/research.js", () => ({ runResearch: async () => { throw new Error("private material"); } }));
+    const localDir = fs.mkdtempSync(path.join(os.tmpdir(), "runner-research-"));
+    try {
+      const { runPipeline, getRun } = await import("../src/runner.js");
+      const { runId } = await runPipeline(url, { remoteUrl: bareDir, localDir, intent: "technology" });
+      expect(getRun(runId)?.error).toBe("Technology branch failed (research)");
+      expect(fs.readFileSync(path.join(localDir, "tech-radar/INBOX.md"), "utf8")).not.toContain("private material");
+    } finally {
+      vi.doUnmock("../src/linkEnrichment.js");
+      vi.doUnmock("../src/agents/research.js");
+      fs.rmSync(localDir, { recursive: true, force: true });
+    }
+  });
+
   it("marks run as failed when extract throws", async () => {
     let failedOutDir = "";
     vi.doMock("../src/extract.js", () => ({

@@ -181,16 +181,15 @@ export async function runImplementation(
 
       const toolResults: Anthropic.ToolResultBlockParam[] = [];
       for (const tool of toolUseBlocks) {
-        const result = await executeTool(
-          tool.name,
-          tool.input as Record<string, unknown>,
-          resolvedMemoryDir,
-        );
-        toolResults.push({
-          type: "tool_result",
-          tool_use_id: tool.id,
-          content: result,
-        });
+        try {
+          const result = await executeTool(tool.name, tool.input as Record<string, unknown>, resolvedMemoryDir);
+          toolResults.push({ type: "tool_result", tool_use_id: tool.id, content: result });
+        } catch {
+          // Optional context may be absent, oversized or outside the allowlist.
+          // Never echo paths or raw filesystem errors back to the provider.
+          toolResults.push({ type: "tool_result", tool_use_id: tool.id, is_error: true,
+            content: "This optional memory source is unavailable. Continue with available evidence and label any assumptions." });
+        }
       }
       const budgetNote = toolRounds >= MAX_TOOL_ROUNDS
         ? [{ type: "text" as const, text: "Tool budget reached. Using what you have read, output ONLY the final raw JSON object now." }]

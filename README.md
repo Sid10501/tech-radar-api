@@ -220,13 +220,17 @@ the matching yt-dlp version and helper package before reusing installed dependen
 See [yt-dlp's runtime documentation](https://github.com/yt-dlp/yt-dlp/wiki/EJS).
 
 OCR samples remain bounded by `OCR_MAX_FRAMES` and cover the video's duration.
-For clips up to 120 seconds, a low-resolution scene scan adjusts only samples
-within 0.2 seconds of a detected transition, choosing the center of the preceding
-scene within that sample's original time segment. Other anchors stay uniform. It uses at most
-five seconds or one quarter of `OCR_FFMPEG_TIMEOUT_SEC`, whichever is smaller;
-scan failure falls back to uniform sampling. Longer clips retain uniform seeks.
-Recorded timestamps always come from decoded frames. This improves the measured
-Cicada case; it does not guarantee recovery of every brief name or visual.
+For clips up to 120 seconds, Radar scans small thumbnails for scene changes and
+sustained fine detail above the lower captions. Within each time segment it can
+favor an opening screen, avoid a transition or select a clearer shot of text.
+The scan takes at most five seconds or one quarter of `OCR_FFMPEG_TIMEOUT_SEC`,
+whichever is smaller. Longer clips and failed scans use uniform sampling.
+Timestamps come from decoded frames.
+
+On December 26 the updated sampler and structured reader together recovered
+26 of 26 selected names and links across the same four [comparison videos](https://www.sidharthgrover.com/research/video-comparison-20261213/sampler-results.json),
+up from 22. These clips informed the changes. This checks presence in the
+combined evidence, and does not measure accuracy on new videos.
 
 Preview-image OCR is explicitly labeled when no video was acquired. These
 limitations are passed to research and retained in the finding's extraction
@@ -471,4 +475,4 @@ The limits are fixed: eight sampled PNG images, 2 MiB per image and 16 MiB total
 
 Original transcript and OCR are preserved. Separate model observations carry source frame timestamps and are passed as untrusted evidence into link enrichment, routing, research and the saved finding. They can identify a repository or describe a demonstrated interface; they do not verify advertised capabilities. Runs retain `videoReading` with status, frame counts, timestamps, model, token usage when returned, and elapsed time. Missing credentials, invalid output, timeouts and unreadable frames produce explicit warnings and retain the available text evidence. Frames with no extracted text can reach the reader; confirmed silent files skip Whisper.
 
-The feature adds one paid Anthropic request per eligible video. Actual usage is recorded rather than represented as free. The eight-frame budget can miss short screens; the earlier 82-image claude-video reader comparison is not a score for this implementation.
+The feature adds one paid Anthropic request per eligible video. Actual usage is recorded when available. The reader uses structured output and retains valid observations when other frame identifiers are invalid or duplicated. Check the recorded failure reason before retrying. The eight-frame budget can miss short screens. The earlier 82-image claude-video reader comparison used a different frame budget.
