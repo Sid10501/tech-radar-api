@@ -1,10 +1,10 @@
 // Everything returned by the planner is plain, untrusted text.
 export const IDEA_PANEL = String.raw`
-<details class="panel" id="ideas" style="overflow-wrap:anywhere">
-  <summary><strong>Idea planner</strong> · private drafts</summary>
-  <p>See which saved findings are worth a small test. An experiment plan is a suggestion. Nothing gets installed, tested or published here.</p>
+<section id="ideas" hidden>
+  <div class="panel-head"><h1>Idea planner</h1><button type="button" class="secondary" id="ideaRefresh">Refresh</button></div>
   <p id="ideaState" role="status" aria-live="polite"></p>
-  <div id="ideaDrafts"></div>
+  <details class="panel" id="plannerForm">
+  <summary>Choose a finding or write a question</summary>
   <form id="ideaForm" hidden>
     <label for="ideaChoice">Choose a finding</label>
     <select id="ideaChoice"></select>
@@ -16,23 +16,30 @@ export const IDEA_PANEL = String.raw`
     <p class="hint">Claude receives the selected title and summary or the idea you type. Leave out secrets. One paid attempt per UTC day, shared with automatic planning.</p>
     <button id="ideaRun">Draft a private experiment</button>
   </form>
-  <button type="button" class="secondary" id="ideaRefresh">Refresh ideas</button>
-</details>`;
+  </details>
+  <h2>Private drafts</h2>
+  <p class="hint">Check the comparison and success criteria. Saving a plan does not run or publish it.</p>
+  <div id="ideaDrafts"></div>
+</section>`;
 
 export const IDEA_SCRIPT = String.raw`
-let planning = false;
+let planning = false, ideaRequest = 0;
 async function showIdeas(){
+  const request=++ideaRequest;
   const info=el('ideaState'), form=el('ideaForm'), choice=el('ideaChoice');
   info.textContent='Checking saved findings…';
   try{
     const data=await api('/api/lab/ideas');
+    if(request!==ideaRequest)return;
+    const previous=form.hidden?null:choice.value;
     const mode=data.mode==='off'?'Preview only':data.mode==='daily'?'Daily planning':'Manual planning';
     info.textContent=mode+' · '+data.count+' eligible findings. '+
-      (data.usedToday?'Today’s slot is used.':data.mode==='off'?'Set IDEA_AGENT_MODE to manual or daily to enable drafting.':!data.configured?'Check the model key.':'One attempt available today.');
+      (data.usedToday?'Next draft available at midnight UTC.':data.mode==='off'?'Set IDEA_AGENT_MODE to manual or daily to enable drafting.':!data.configured?'Check the model key.':'One attempt available today.');
     form.hidden=false;
     choice.replaceChildren();
     for(const item of data.candidates)choice.add(new Option(item.title,item.findingId));
     choice.add(new Option('Write my own idea',''));
+    if(previous!==null&&(!previous||data.candidates.some(c=>c.findingId===previous)))choice.value=previous;
     choice.onchange=()=>{
       const item=data.candidates.find(i=>i.findingId===choice.value);
       el('ownIdea').hidden=!!item;
@@ -43,9 +50,15 @@ async function showIdeas(){
     choice.onchange();
     el('ideaRun').disabled=planning||data.mode==='off'||!data.configured||data.usedToday;
     const list=el('ideaDrafts');list.replaceChildren();
+    if(!data.recent.length){
+      list.append(node('p','No drafts yet. Choose a finding above or bring a suggested test over from the inbox.','panel'));
+      el('plannerForm').open=true;
+    }
     for(const item of data.recent){
-      const row=node('details');
+      const row=node('details',undefined,'panel');
+      row.open=item===data.recent[0];
       row.append(node('summary',item.date+' · '+(item.draft?.title || (item.status==='planning'?'Drafting…':'Draft failed'))));
+      if(!item.draft)row.append(node('p',item.status==='planning'?'Refresh in a moment to see the result.':'No usable plan was saved. The next attempt is available at midnight UTC.'));
       if(item.draft){
         for(const [key,label] of [['problem','Who has the problem?'],['question','Question'],['baseline','Compare with'],['prototype','Smallest test'],['successCriteria','Success'],['stopIf','Stop if']]){
           row.append(node('strong',label),node('p',item.draft[key]));
@@ -74,9 +87,8 @@ async function showIdeas(){
       if(item.findingId)row.append(node('br'),link('/?finding='+encodeURIComponent(item.findingId),'Review the original finding'));
       list.append(row);
     }
-  }catch(error){form.hidden=true;info.textContent=error.message}
+  }catch(error){if(request===ideaRequest){form.hidden=true;info.textContent=error.message}}
 }
-el('ideas').ontoggle=()=>{if(el('ideas').open&&!el('ideas').dataset.loaded)showIdeas();delete el('ideas').dataset.loaded};
 el('ideaRefresh').onclick=showIdeas;
 el('ideaForm').onsubmit=async event=>{
   event.preventDefault();
@@ -88,7 +100,7 @@ el('ideaForm').onsubmit=async event=>{
     await api('/api/lab/ideas','POST',findingId?{findingId}:{idea:el('ideaText').value});
     planning=false;
     await showIdeas();
-    const first=el('ideaDrafts').querySelector('details');if(first)first.open=true;
+    const first=el('ideaDrafts').querySelector('details');if(first){first.open=true;first.scrollIntoView({block:'center'})}void showSources();
   }catch(error){el('ideaState').textContent=error.message+' Refresh to check today’s slot.'}
   finally{planning=false}
 };`;

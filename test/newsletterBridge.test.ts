@@ -49,10 +49,26 @@ function bridge(
     messages: rows.map((_, i) => ({ id: "private-" + i })),
   }));
   const get = vi.fn(
-    (_user: string, id: string, options: { fields: string }) => {
+    (
+      _user: string,
+      id: string,
+      options: { fields: string; metadataHeaders?: string[] },
+    ) => {
       if (options.fields === "snippet")
         return { snippet: "Five tips from this release" };
-      return rows[Number(id.slice(8))];
+      const row = rows[Number(id.slice(8))];
+      const headers = row.payload.headers.filter((h) =>
+        options.metadataHeaders?.some(
+          (name) => name.toLowerCase() === h.name.toLowerCase(),
+        ),
+      );
+      return {
+        ...(options.fields.includes("internalDate") && {
+          internalDate: row.internalDate,
+        }),
+        ...(options.fields.includes("snippet") && { snippet: row.snippet }),
+        payload: { headers },
+      };
     },
   );
   const fetch = vi.fn((_url: string, _options: { payload: string }) => ({
@@ -144,14 +160,34 @@ describe("standalone read-only Gmail bridge", () => {
     expect(mock.get).toHaveBeenCalledWith("me", "private-2", {
       fields: "snippet",
     });
-    for (const [, , options] of mock.get.mock.calls) {
-      if (options.fields === "snippet") continue;
-      expect(options).toEqual({
-        format: "metadata",
-        metadataHeaders: ["From", "Subject"],
-        fields: "internalDate,snippet,payload(headers(name,value))",
-      });
-    }
+    const fromOnly = {
+      format: "metadata",
+      metadataHeaders: ["From"],
+      fields: "internalDate,payload(headers(name,value))",
+    };
+    const details = {
+      format: "metadata",
+      metadataHeaders: ["From", "Subject"],
+      fields: "snippet,payload(headers(name,value))",
+    };
+    expect(mock.get.mock.calls.slice(0, 7)).toEqual([
+      ["me", "private-0", fromOnly],
+      ["me", "private-0", details],
+      ["me", "private-1", fromOnly],
+      ["me", "private-1", details],
+      ["me", "private-2", fromOnly],
+      ["me", "private-2", details],
+      ["me", "private-2", { fields: "snippet" }],
+    ]);
+    // Gmail may return near misses, aliases and old messages in a search.
+    // No subject or snippet may be requested for any of those IDs.
+    expect(mock.get.mock.calls.slice(7)).toEqual(
+      Array.from({ length: 8 }, (_, i) => [
+        "me",
+        "private-" + (i + 3),
+        fromOnly,
+      ]),
+    );
     expect(mock.fetch).toHaveBeenCalledTimes(1);
     expect(mock.fetch).toHaveBeenCalledWith(
       "https://radar.example/api/intake/newsletters",
@@ -181,6 +217,46 @@ describe("standalone read-only Gmail bridge", () => {
       ],
     });
     expect(mock.log).not.toHaveBeenCalled();
+  });
+
+  it("never fetches content for ambiguous, missing, malformed or unlisted senders", () => {
+    const duplicate = message();
+    duplicate.payload.headers.push({ name: "From", value: sender });
+    const absent = message();
+    absent.payload.headers.shift();
+    const rows = [
+      duplicate,
+      absent,
+      message("newsletter@news.example"),
+      message("digest+elsewhere@news.example"),
+      message("prefix" + sender),
+      message(sender + ".evil"),
+      message("Team <" + sender + ">, Others <" + alias + ">"),
+      message("Team\r\n <" + sender + ">"),
+      message("Team, others <" + sender + ">"),
+    ];
+    const mock = bridge(rows);
+    expect(mock.syncNewsletters()).toEqual({ submitted: 0 });
+    expect(mock.get).toHaveBeenCalledTimes(rows.length);
+    for (const [, , options] of mock.get.mock.calls) {
+      expect(options).toEqual({
+        format: "metadata",
+        metadataHeaders: ["From"],
+        fields: "internalDate,payload(headers(name,value))",
+      });
+    }
+    expect(mock.fetch).not.toHaveBeenCalled();
+  });
+
+  it("skips a preview when the second response has a different From address, even a listed alias", () => {
+    const mock = bridge([message(alias)]);
+    mock.get.mockReturnValueOnce({
+      internalDate: String(now),
+      payload: { headers: [{ name: "From", value: sender }] },
+    });
+    expect(mock.syncNewsletters()).toEqual({ submitted: 0 });
+    expect(mock.get).toHaveBeenCalledTimes(2);
+    expect(mock.fetch).not.toHaveBeenCalled();
   });
 
   it("drops links, personal headers, unsubscribe text and image tracking before truncation", () => {
@@ -226,7 +302,7 @@ describe("standalone read-only Gmail bridge", () => {
       ),
     );
     expect(mock.syncNewsletters()).toEqual({ submitted: 50 });
-    expect(mock.get).toHaveBeenCalledTimes(50);
+    expect(mock.get).toHaveBeenCalledTimes(100);
     expect(
       mock.fetch.mock.calls.map(
         ([, options]) =>

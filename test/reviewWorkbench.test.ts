@@ -5,17 +5,17 @@ import { LAB_DASHBOARD_HTML } from "../src/labDashboard.js";
 
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
 
-function labHarness(requested = "") {
+function labHarness(requested = "", hash = "#experiments") {
   const script = LAB_DASHBOARD_HTML.match(/<script>([\s\S]*?)<\/script>/)![1];
   const elements = new Map<string, any>();
   for (const match of LAB_DASHBOARD_HTML.matchAll(/\sid="([^"]+)"/g)) elements.set(match[1], {
-    value: "", checked: false, hidden: false, disabled: false, textContent: "", classList: { toggle() {} },
-    replaceChildren() {}, append() {}, reset() {}, scrollIntoView() {}, focus() {}, addEventListener() {},
+    value: "", checked: false, hidden: match[1] === "ideaForm", disabled: false, textContent: "", classList: { toggle() {} },
+    setAttribute() {}, removeAttribute() {}, replaceChildren() {}, append() {}, reset() {}, scrollIntoView() {}, focus() {}, addEventListener() {},
   });
   const brief = (id: string, title: string, updatedAt = "v1") => ({ id, title, updatedAt, problem: "Known problem", workarounds: [], disagreements: [], existingSolutions: [], projectSlug: null, findingIds: [], evidenceIds: [], visibility: "private", experiment: { question: "Question", successCriteria: "Criterion", status: "planned", result: null, evidenceUrls: [] } });
   const requests: Array<{ url: string; options: any; pending: ReturnType<typeof deferred<any>> }> = [];
   const document = { getElementById: (id: string) => elements.get(id), querySelectorAll: () => [], createElement: () => ({ append() {}, set textContent(_value: string) {}, className: "", onclick: null }), createTextNode: () => ({}) };
-  const context = vm.createContext({ document, location: { search: requested }, URLSearchParams,
+  const context = vm.createContext({ document, window: { addEventListener() {} }, location: { search: requested, hash }, URLSearchParams,
     fetch: (url: string, options: any) => { const pending = deferred<any>(); requests.push({ url, options, pending }); return pending.promise; } });
   vm.runInContext(script, context);
   const respond = async (index: number, value: any) => { requests[index].pending.resolve({ ok: true, json: async () => value }); for (let i = 0; i < 8; i++) await Promise.resolve(); };
@@ -23,6 +23,29 @@ function labHarness(requested = "") {
 }
 
 describe("owner review browser script", () => {
+  it.each([
+    ["", "inbox", "/api/lab/inbox"],
+    ["#inbox", "inbox", "/api/lab/inbox"],
+    ["#ideas", "ideas", "/api/lab/ideas"],
+    ["#unknown", "inbox", "/api/lab/inbox"],
+  ])("opens only the requested private panel for %s after owner access", async (hash, view, url) => {
+    const h = labHarness("", hash);
+    expect(h.requests.map(r => r.url)).toEqual(["/api/lab"]);
+    await h.respond(0, { evidence: [], briefs: [] });
+    expect(h.requests.map(r => r.url)).toEqual(["/api/lab", url]);
+    expect(["inbox", "ideas", "experiments"].filter(id => !h.elements.get(id).hidden)).toEqual([view]);
+    expect(h.requests.every(r => r.options.method === "GET")).toBe(true);
+  });
+
+  it("does not fetch the inbox or drafts when locked", async () => {
+    const h = labHarness("", "#inbox");
+    h.requests[0].pending.resolve({ ok: false, status: 401, json: async () => ({error:"Unlock"}) });
+    for (let i=0; i<8; i++) await Promise.resolve();
+    expect(h.elements.get("login").hidden).toBe(false);
+    expect(h.elements.get("workspace").hidden).toBe(true);
+    expect(h.requests).toHaveLength(1);
+  });
+
   it("keeps text typed after save while updating the saved revision", async () => {
     const h = labHarness();
     await h.respond(0, { evidence: [], briefs: [h.brief("a", "First")] });
@@ -201,11 +224,11 @@ describe("owner review browser script", () => {
     const elements = new Map<string, any>();
     for (const match of LAB_DASHBOARD_HTML.matchAll(/\sid="([^"]+)"/g)) {
       elements.set(match[1], { value: "", checked: false, hidden: false, textContent: "", classList: { toggle() {} },
-        replaceChildren() {}, append() {}, reset() {}, scrollIntoView() { this.scrolled = true; }, focus() { this.focused = true; } });
+        setAttribute() {}, removeAttribute() {}, replaceChildren() {}, append() {}, reset() {}, scrollIntoView() { this.scrolled = true; }, focus() { this.focused = true; } });
     }
     const brief = { id: "brief-123", title: "Selected experiment", problem: "Known problem", workarounds: [], disagreements: [], existingSolutions: [], projectSlug: null, findingIds: ["signal.md"], evidenceIds: [], visibility: "private", experiment: { question: "Will it work?", successCriteria: "Real result", status: "planned", result: null, evidenceUrls: [] } };
     const document = { getElementById: (id: string) => elements.get(id), querySelectorAll: () => [], createElement: () => ({ append() {}, set textContent(_value: string) {}, className: "", onclick: null }), createTextNode: () => ({}) };
-    const context = vm.createContext({ document, location: { search: "?brief=brief-123" }, URLSearchParams,
+    const context = vm.createContext({ document, window: { addEventListener() {} }, location: { search: "?brief=brief-123" }, URLSearchParams,
       fetch: async () => ({ ok: true, json: async () => ({ evidence: [], briefs: [brief] }) }) });
     vm.runInContext(script!, context);
     for (let i = 0; i < 12; i++) await Promise.resolve();
