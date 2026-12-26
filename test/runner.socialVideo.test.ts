@@ -867,3 +867,80 @@ it("ignores a misread copy paste shortcut while preserving a separate Visa refer
     expect(evidence.visualTexts[0]?.text).toBe(visual_text);
   }
 });
+
+describe("software clip security mentions", () => {
+  function evidence(caption: string, visual_text: string | null = null) {
+    return buildSocialVideoEvidence({
+      extract: { ...enriched, title: "Software demo", caption, transcript: null, visual_text, hashtags: [] },
+      classification: { category: "mixed", confidence: 0.9, reasons: ["test"] },
+      runId: "software", canonicalUrl: "https://example.com/software", origin: { channel: "api" },
+    });
+  }
+
+  it.each([
+    "GitHub security settings for your company",
+    "Python script for stock footage and stock images",
+    "Security software: engineer shares modern security tips",
+    "Share this with your company’s software team",
+  ])("does not manufacture an unnamed security for %s", caption => {
+    expect(evidence(caption).financeClaims.securities).toEqual([]);
+  });
+
+  it("keeps keyboard OCR intact without treating find and paste as cashtags", () => {
+    const keys = "Ctrl + $F to find\nCmd+$V to paste\n⌘$F\n⌘$V\nPress $F to find. Paste with Ctrl $V.";
+    const result = evidence("GitHub keyboard shortcuts", keys);
+    expect(result.financeClaims.securities).toEqual([]);
+    expect(result.visualTexts[0]?.text).toBe(keys);
+  });
+
+  it("keeps explicit symbols, company names and genuine unnamed stock mentions in software clips", () => {
+    const result = evidence("GitHub security settings. NYSE: F and $V", "Ctrl + $F and Cmd+$V");
+    expect(result.financeClaims.securities).toEqual(expect.arrayContaining([
+      expect.objectContaining({ symbol: "F", exchange: "NYSE" }), expect.objectContaining({ symbol: "V" }),
+    ]));
+    expect(evidence("Software demos. Apple stock rose.").financeClaims.securities).toMatchObject([{ companyName: "Apple" }]);
+    expect(evidence("This software company stock could rally").financeClaims.securities).toMatchObject([{ confidence: 0.2 }]);
+    expect(evidence("A software company announced earnings").financeClaims.securities).toMatchObject([{ confidence: 0.2 }]);
+    expect(evidence("GitHub $STOCK footage").financeClaims.securities).toMatchObject([{ symbol: "STOCK" }]);
+    expect(evidence("GitHub $SHARE this with developers").financeClaims.securities).toMatchObject([{ symbol: "SHARE" }]);
+    expect(evidence("This company could rally").financeClaims.securities).toMatchObject([{ confidence: 0.2 }]);
+  });
+});
+
+describe("spoken issuer names in financial OCR", () => {
+  function mentions(visual_text: string, transcript: string, caption = "", category: "mixed" | "finance" | "technology" = "finance") {
+    return buildSocialVideoEvidence({
+      extract: { ...enriched, visual_text, transcript, caption, hashtags: [] },
+      classification: { category, confidence: 0.9, reasons: ["test"] },
+      runId: "issuer-lines", canonicalUrl: "https://example.com/issuers", origin: { channel: "api" },
+    }).financeClaims.securities;
+  }
+
+  it("adds corroborated issuers for review without guessing tickers or duplicating SKM", () => {
+    const result = mentions("Riot Platforms Inc\nAkamai Technologies Inc\nSK Telecom Co Ltd\nNYSE: SKM",
+      "Riot has exposure. Akamai has exposure. SK Telecom, SKM", "", "mixed");
+    expect(result).toHaveLength(3);
+    expect(result[0]).toMatchObject({ symbol: "SKM", exchange: "NYSE" });
+    expect(result.slice(1).map(row => row.companyName)).toEqual(["Riot Platforms Inc", "Akamai Technologies Inc"]);
+    for (const issuer of result.slice(1)) {
+      expect(issuer.symbol).toBeUndefined();
+      expect(issuer.exchange).toBeUndefined();
+      expect(issuer.claims.some(claim => claim.text === issuer.companyName)).toBe(true);
+    }
+  });
+
+  it("requires speech, a full standalone issuer line and a finance context", () => {
+    expect(mentions("Riot Platforms Inc", "no mention", "Riot")).toEqual([]);
+    expect(mentions("Riot Platforms Inc", "Rioting")).toEqual([]);
+    expect(mentions("Riot Platforms Inc", "Riot demo", "", "technology")).toEqual([]);
+    expect(mentions("Riot Platforms Inc", "Riot demo", "", "mixed")).toEqual([]);
+    expect(mentions("See Riot Platforms Inc today\nAkamai Technologies", "Riot and Akamai")).toEqual([]);
+  });
+
+  it("deduplicates repeated names, existing names, explicit cashtags and adjacent exchange labels", () => {
+    expect(mentions("Riot Platforms Inc\nRiot Platforms Inc.", "riot")).toHaveLength(1);
+    expect(mentions("Riot Platforms Inc", "Riot stock")).toHaveLength(1);
+    expect(mentions("Riot Platforms Inc", "Riot", "$RIOT")).toHaveLength(1);
+    expect(mentions("Akamai Technologies Inc\nNASDAQ: AKAM", "Akamai")).toHaveLength(1);
+  });
+});

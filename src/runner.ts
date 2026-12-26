@@ -917,6 +917,9 @@ export function buildSocialVideoEvidence(input: {
     caption: input.extract.caption ?? undefined,
     visualText: input.extract.visual_text ?? undefined,
     corroboratingText: [input.extract.caption, transcriptText].filter(Boolean).join("\n"),
+    category: input.classification.category,
+    speech: input.extract.transcript_source === "whisper" || input.extract.transcript_source === "subs"
+      ? transcriptSegments.map(segment => segment.text).join(" ") : undefined,
   }).slice(0, 10);
   const claimGroups = securities.map((security) => {
     const matching = sources.filter((source) => securities.length === 1 || sourceMatchesSecurity(source.text, security));
@@ -992,17 +995,32 @@ function sampleEvenly<T>(values: T[], limit: number): T[] {
   return Array.from({ length: limit }, (_, index) => values[Math.round(index * (values.length - 1) / (limit - 1))]);
 }
 
-function extractSecurityMentions(sources: Array<{ text: string }>, context?: { visualText?: string; corroboratingText?: string; caption?: string }): Array<{
+function extractSecurityMentions(rawSources: Array<{ text: string }>, context: {
+  visualText?: string;
+  corroboratingText?: string;
+  caption?: string;
+  category: SocialVideoClassification["category"];
+  speech?: string;
+}): Array<{
   symbol?: string;
   exchange?: string;
   companyName?: string;
   assetType: "stock" | "etf" | "unsupported";
   confidence: number;
 }> {
+  // Keep raw captions, speech and OCR intact. These masks apply only to mention detection.
+  const software = rawSources.some(({ text }) => /\b(?:github|software|developer tools?|python|typescript|keyboard shortcuts?|open[- ]source)\b/i.test(text));
+  const sources = software ? rawSources.map(({ text }) => ({
+    text: text
+      .replace(/\bstock[- ]+(?:footage|photos?|images?|videos?)\b/gi, " ")
+      .replace(/\bshare this with\b|\bshares (?:modern |personal )?security (?:tips|practices|preferences)\b/gi, " "),
+  })) : rawSources;
   const text = sources.map((source) => source.text).join("\n");
   const bySymbol = new Map<string, { symbol: string; exchange?: string; companyName?: string; assetType: "stock" | "etf" | "unsupported"; confidence: number }>();
-  for (const source of sources) {
-    const signal = marketSignalText(source.text);
+  for (const source of rawSources) {
+    const signal = marketSignalText(source.text)
+      .replace(/(?:\b(?:ctrl|control|cmd|command)\b|⌘)\s*\+?\s*\$[FV](?![\w-]|\.\w)/gi, " ")
+      .replace(/\bpress\s+\$(?:F\s+to\s+find|V\s+to\s+paste)\b/gi, " ");
     const matches = [
       ...signal.matchAll(/\$([A-Z][A-Z0-9.-]{0,9})\b/g),
       ...signal.matchAll(/\b(NASDAQ|NYSE|TSX|ASX|LSE)\s*:\s*([A-Z][A-Z0-9.-]{0,9})\b/g),
@@ -1042,7 +1060,25 @@ function extractSecurityMentions(sources: Array<{ text: string }>, context?: { v
       named.set(normalized, { companyName, assetType, confidence: 0.3 });
     }
   }
-  if (bySymbol.size === 0 && named.size === 0 && /\b(?:stock|shares?|security|company|investment)\b/i.test(text)) {
+  const marketContext = /\b(?:stocks?|shares?|invest(?:ing|ment|ors?)?|ETF|dividends?|earnings|price target|market cap|NYSE|NASDAQ|bullish|bearish)\b/i.test(text);
+  // Standalone legal names corroborated by speech are review candidates, never ticker mappings.
+  if (context.visualText && context.speech && (context.category === "finance" || (context.category === "mixed" && marketContext))) {
+    const spoken = new Set(normalizeSecurityName(context.speech).split(" "));
+    const known = new Set([...resolvedNames, ...named.keys()].map(name => name.split(" ")[0]));
+    const lines = context.visualText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    for (const [index, companyName] of lines.entries()) {
+      if (bySymbol.size + named.size >= 10) break;
+      const match = /^([A-Z][a-zA-Z]{3,29})(?: [A-Z][A-Za-z&.'-]{1,24}){0,4} (?:Inc|Corp|Corporation|Ltd|Limited|PLC)\.?$/.exec(companyName);
+      if (!match) continue;
+      const first = match[1].toLowerCase();
+      if (!spoken.has(first) || known.has(first) || bySymbol.has(first.toUpperCase())) continue;
+      if (/^(?:company|group|global|first|capital|united|american|technology|software|investment|holdings|market)$/.test(first)) continue;
+      if (/^(?:\$|(?:NASDAQ|NYSE|TSX|ASX|LSE)\s*:\s*)[A-Z][A-Z0-9.-]{0,9}$/.test(lines[index + 1] ?? "")) continue;
+      known.add(first);
+      named.set(normalizeSecurityName(companyName), { companyName, assetType: "stock", confidence: 0.3 });
+    }
+  }
+  if (bySymbol.size === 0 && named.size === 0 && (!software || marketContext) && /\b(?:stock|shares?|security|company|investment)\b/i.test(text)) {
     return [{ assetType: /\bETF\b/i.test(text) ? "etf" : "stock", confidence: 0.2 }];
   }
   return [...bySymbol.values(), ...named.values()];
