@@ -5,7 +5,7 @@ function previewNewsletters() {
   const counts = senders.map(() => 0);
   visitNewsletters_(senders, (sender) => {
     counts[senders.indexOf(sender)]++;
-  }, true);
+  });
   // The editor's execution log shows counts in configuration order, never addresses.
   console.log("Matches in sender order (up to 100 messages): " + counts.join(", "));
   return senders.map((sender, i) => ({sender, count: counts[i]}));
@@ -22,7 +22,13 @@ function syncNewsletters() {
   }
   const issues = [];
   const seen = new Set();
-  visitNewsletters_(senders, (sender, receivedAt, message, id) => {
+  visitNewsletters_(senders, (sender, receivedAt, id) => {
+    // Only IDs with one exact allowed From address reach this callback.
+    const message = Gmail.Users.Messages.get("me", id, {
+      format: "metadata", metadataHeaders: ["From", "Subject"],
+      fields: "snippet,payload(headers(name,value))",
+    });
+    if (senderAddress_(message) !== sender) return;
     const subject = cleanNewsletterText_(singleHeader_(message, "subject"), 180);
     // Match Tech Radar's issue identity, even for a resent issue.
     const key = JSON.stringify([sender, subject.toLowerCase(), receivedAt.slice(0, 10)]);
@@ -76,7 +82,18 @@ function singleHeader_(message, name) {
   return headers.length === 1 ? headers[0].value || "" : "";
 }
 
-function visitNewsletters_(senders, visit, preview) {
+function senderAddress_(message) {
+  const from = singleHeader_(message, "from");
+  if (typeof from !== "string" || /[\x00-\x1f\x7f]/.test(from)) return "";
+  // Accept a bare mailbox or one display name with a single angle address.
+  // Do not remove dots, strip plus tags or infer additional aliases.
+  const value = from.trim();
+  const named = /^(?:"[^"@<>]*"\s*|[^"@<>,;:]*)<([^<>\s]+)>$/.exec(value);
+  const address = named ? named[1] : value;
+  return /^[\x21-\x7e]+$/.test(address) ? address.toLowerCase() : "";
+}
+
+function visitNewsletters_(senders, visit) {
   const now = Date.now();
   const since = now - 7 * 86400000;
   const query = "after:" + Math.floor(since / 1000) + " before:" + (Math.floor(now / 1000) + 1) +
@@ -87,18 +104,17 @@ function visitNewsletters_(senders, visit, preview) {
     });
     const ids = new Set((result.messages || []).map(m => m.id));
     for (const id of ids) {
-      const message = Gmail.Users.Messages.get("me", id, {
-        format: "metadata", metadataHeaders: preview ? ["From"] : ["From", "Subject"],
-        fields: preview ? "internalDate,payload(headers(name,value))" : "internalDate,snippet,payload(headers(name,value))",
+      // Search may include aliases. Check sender and date before requesting
+      // any subject or snippet, even during a full sync.
+      const metadata = Gmail.Users.Messages.get("me", id, {
+        format: "metadata", metadataHeaders: ["From"],
+        fields: "internalDate,payload(headers(name,value))",
       });
-      const date = Number(message.internalDate);
+      const date = Number(metadata.internalDate);
       if (!Number.isFinite(date) || date < since || date > now) continue;
-      // Gmail's search may expand aliases. Match a single mailbox locally.
-      const from = singleHeader_(message, "from").trim().toLowerCase();
-      const match = /^[^@<>\r\n]*<([^<>\s]+)>$/.exec(from);
-      const sender = match ? match[1] : from;
+      const sender = senderAddress_(metadata);
       if (!senders.includes(sender)) continue;
-      if (visit(sender, new Date(date).toISOString(), message, id)) break;
+      if (visit(sender, new Date(date).toISOString(), id)) break;
     }
   } catch (_) {
     // Advanced service errors can embed message IDs or the search query.

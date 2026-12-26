@@ -300,6 +300,7 @@ export class SourceInbox {
       groups: brief(state.entries),
       total: state.entries.length,
       mailEnabled: !!bridge,
+      senderCount: bridge ? new Set(this.config.senders).size : 0,
       x: {
         enabled: !!xToken,
         daily,

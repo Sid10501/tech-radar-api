@@ -1027,3 +1027,59 @@ describe("Copy build prompt", () => {
     expect(field.value).toContain("Media coverage was not measured");
   });
 });
+
+describe("Private finding workspace", () => {
+  it("uses the reader title in results, search and details and exposes private tools only when unlocked", async () => {
+    const harness = createDashboardHarness();
+    await vi.waitFor(async () => expect(await harness.evaluate("state.detail?.markdown")).toBe(""));
+    const selected = detailFixture({ ...childFinding, title: "Video by creator" });
+    Object.assign(selected.finding, {
+      displayTitle: "Find a <skill> for copywriting",
+      displaySummary: "Compare two keyword searches.",
+      targetProject: "personal-site",
+      recommendedAction: "Skip",
+      triage: { kind: "dm_gated", reasons: [] },
+    });
+    Object.assign(selected.sections, { fit: "Owner fit", implementation: "Owner idea", followups: "Owner follow-up" });
+    Object.assign(harness.context, { selected });
+    await harness.evaluate("state.findings = [selected.finding]; state.selectedId = selected.finding.id; state.detail = selected; state.loading = false; renderList(); renderDetail()");
+    const detail = harness.elements.get("detail-body")!;
+    expect(detail.innerHTML).toContain("Find a &lt;skill&gt; for copywriting");
+    expect(detail.innerHTML).toContain("Compare two keyword searches.");
+    expect(harness.elements.get("finding-list")!.innerHTML).toContain("Find a &lt;skill&gt; for copywriting");
+    expect(detail.innerHTML).not.toMatch(/Owner fit|Owner idea|Owner follow-up|personal-site|Your decision|Review finding/);
+    expect(harness.elements.get("owner-tools")!.hidden).toBe(true);
+    for (const query of ["copywriting", "keyword searches", "Video by creator"]) {
+      expect(await harness.evaluate('state.query = ' + JSON.stringify(query) + '; matchesQuery(selected.finding)')).toBe(true);
+    }
+    expect(await harness.evaluate('state.query = "personal-site"; matchesQuery(selected.finding)')).toBe(false);
+    await harness.evaluate("state.privateUnlocked = true; renderList(); renderDetail()");
+    expect(await harness.evaluate("matchesQuery(selected.finding)")).toBe(true);
+    expect(harness.elements.get("owner-tools")!.hidden).toBe(false);
+    expect(DASHBOARD_HTML([])).toContain('href="/lab#inbox"');
+    expect(DASHBOARD_HTML([])).toContain('href="/lab#ideas"');
+    expect(detail.innerHTML).toContain("Link offered by direct message");
+    expect(detail.innerHTML).toContain("Review finding");
+    expect(detail.innerHTML).toContain("Owner follow-up");
+    expect(detail.innerHTML.indexOf("Owner fit")).toBeLessThan(detail.innerHTML.indexOf("Owner idea"));
+    expect(detail.innerHTML.indexOf("Owner idea")).toBeLessThan(detail.innerHTML.indexOf("Workflow map"));
+  });
+
+  it("distinguishes recorded decisions from suggestions and copies an open action with its title", async () => {
+    const harness = createDashboardHarness();
+    await harness.settle();
+    const f = { ...childFinding, recommendedAction: "Skip", targetProject: "unknown" };
+    const followups = "- [x] Finished\n- [ ] Compare results on three example pages.\n- [ ] Later step";
+    Object.assign(harness.context, { f, followups });
+    expect(await harness.evaluate("nextTaskText(f, followups)")).toBe("");
+    await harness.evaluate(`state.privateUnlocked = true;
+      reviewState.byId.set(f.id, { review: { decision: "Try", projectSlug: "my-project" } })`);
+    const html = await harness.evaluate<string>("privateSummary(f)");
+    expect(html).toMatch(/Radar suggests.*Skip/);
+    expect(html).toMatch(/Your decision.*Try/);
+    expect(html).toContain("my-project");
+    expect(await harness.evaluate("nextTaskText(f, followups)")).toBe("Child artifact\nCompare results on three example pages.");
+    await harness.evaluate('reviewState.byId.get(f.id).review.decision = "Dismiss"');
+    expect(await harness.evaluate("nextTaskText(f, followups)")).not.toContain("Compare results");
+  });
+});

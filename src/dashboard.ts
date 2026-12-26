@@ -27,16 +27,16 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
   <style>
     :root {
       color-scheme: light;
-      --ink: #171f1b;
-      --muted: #65746c;
+      --ink: #17241d;
+      --muted: #51675b;
       --faint: #87928c;
       --line: #dde4df;
       --paper: #f7f8f3;
       --panel: #ffffff;
       --wash: #eef2ec;
-      --green: #21392c;
+      --green: #1d4936;
       --green-soft: #e5efe7;
-      --gold: #d8ad3d;
+      --gold: #e7bd4d;
       --red-soft: #f8e5e1;
       --amber-soft: #fff2cb;
       --shadow: 0 20px 50px rgba(23, 31, 27, 0.11);
@@ -124,6 +124,24 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       color: var(--ink);
     }
     .short-label { display: none; }
+    .sid-unlocked #unlock, .sid-unlocked .queue-filter-summary { display: none; }
+    .owner-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+    .owner-tools[hidden] { display: none; }
+    .owner-tools a {
+      display: grid;
+      align-items: center;
+      min-height: 40px;
+      padding: 7px;
+      border-radius: 8px;
+      background: var(--green-soft);
+      color: var(--green);
+      font-size: 13px;
+      font-weight: 760;
+      text-align: center;
+      text-decoration: none;
+    }
+    .owner-tools a:hover { text-decoration: underline; }
+    :focus-visible, .search:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
     .workspace {
       display: grid;
       grid-template-columns: minmax(300px, 390px) minmax(0, 1fr);
@@ -305,9 +323,10 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     }
     .item-title {
       color: var(--ink);
-      font-size: 13px;
+      font-size: 14px;
       font-weight: 820;
-      line-height: 1.28;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
     }
     .pill {
       flex: 0 0 auto;
@@ -443,8 +462,8 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       padding: 13px 16px;
     }
     .cell-label {
-      color: var(--faint);
-      font-size: 10px;
+      color: #536459;
+      font-size: 11px;
       text-transform: uppercase;
       letter-spacing: .04em;
       font-weight: 820;
@@ -453,13 +472,42 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     .cell-value {
       font-size: 13px;
       font-weight: 830;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      overflow-wrap: anywhere;
     }
+    .side .hint { font-size: 13px; color: var(--muted); }
+    .owner-note { font-size: 13px; line-height: 1.5; margin-top: 12px; color: #415247; }
+    .owner-note strong { color: var(--green); }
+    #sid-review-panel { scroll-margin-top: 64px; border-top: 3px solid var(--green); }
+    #sid-review-panel label { display: grid; gap: 5px; margin-bottom: 14px; font-weight: 700; }
+    #sid-review-panel :is(select, input, textarea) {
+      width: 100%;
+      min-width: 0;
+      border: 1px solid #9eada3;
+      border-radius: 6px;
+      background: white;
+      color: var(--ink);
+      padding: 9px;
+      line-height: 1.45;
+      font-family: inherit;
+      font-size: 16px;
+      font-weight: 400;
+    }
+    #sid-review-panel textarea { min-height: 84px; resize: vertical; }
+    #sid-review-panel fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 8px; }
+    #sid-review-panel button:not(.inline-action) {
+      color: white; background: var(--green); border: 0; border-radius: 8px; padding: 11px 14px;
+      font-weight: 700;
+    }
+    #sid-review-panel button:disabled { opacity: .6; cursor: wait; }
+    #sid-review-panel .hint { color: #536459; font-size: 13px; }
+    .panel-body.markdown > :first-child { margin-top: 0; }
+    .panel-body.markdown > :last-child { margin-bottom: 0; }
+    .markdown a { text-underline-offset: 3px; color: #145b32; }
+    .body-grid > *, .side > * { min-width: 0; }
+    .hero, .panel, .item-meta { overflow-wrap: anywhere; }
     .body-grid {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 300px;
+      grid-template-columns: minmax(0, 1fr) clamp(224px, 21vw, 280px);
       gap: 16px;
       margin-top: 16px;
       align-items: start;
@@ -476,14 +524,14 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       border-bottom: 1px solid #edf1ec;
       background: var(--paper);
       color: var(--green);
-      font-size: 12px;
+      font-size: 14px;
       font-weight: 860;
     }
     .panel-body {
       padding: 14px;
       color: #34423a;
-      font-size: 13px;
-      line-height: 1.55;
+      font-size: 15px;
+      line-height: 1.6;
     }
     .markdown h1, .markdown h2, .markdown h3 {
       color: var(--ink);
@@ -560,6 +608,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       text-overflow: ellipsis;
     }
     .badge {
+      max-width: 145px;
       border-radius: 6px;
       background: #edf2ec;
       color: #405146;
@@ -649,14 +698,15 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         min-width: 0;
         width: 100%;
         display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 6px;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 4px;
       }
+      .sid-unlocked .top-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); }
       .button {
         min-width: 0;
         width: 100%;
-        height: 32px;
-        padding: 0 7px;
+        height: 38px;
+        padding: 0 2px;
         font-size: 11px;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -666,7 +716,8 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       .search {
         grid-column: 1 / -1;
         grid-row: 2;
-        height: 34px;
+        height: 38px;
+        font-size: 16px;
       }
       .workspace {
         grid-template-columns: 1fr;
@@ -685,7 +736,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         min-height: 0;
         border-right: 0;
         border-bottom: 0;
-        grid-template-rows: auto auto minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr);
       }
       .content {
         display: none;
@@ -796,8 +847,8 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         overflow: visible;
       }
       .filter {
-        min-height: 28px;
-        padding: 5px 9px;
+        min-height: 36px;
+        padding: 5px 4px;
       }
       .list {
         min-height: 0;
@@ -808,8 +859,9 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         padding: 12px;
       }
       .item-title {
-        font-size: 12px;
+        font-size: 15px;
       }
+      .item-meta { font-size: 12px; }
       .item-evidence {
         margin-top: 6px;
       }
@@ -845,13 +897,15 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         line-height: 1.12;
       }
       .summary {
-        font-size: 14px;
+        font-size: 15px;
       }
       .hero-actions {
         gap: 6px;
       }
       .inline-action {
-        padding: 8px 10px;
+        min-height: 40px;
+        padding: 10px;
+        font-size: 13px;
       }
       .body-grid {
         grid-template-columns: 1fr;
@@ -871,7 +925,10 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       .side {
         gap: 10px;
       }
-      .private-strip { grid-template-columns: 1fr; }
+      .private-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .private-cell { padding: 10px 14px; }
+      .private-cell:first-child { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 10px; }
+      .private-cell:first-child .cell-label { margin-bottom: 0; }
     }
     @media (max-width: 560px) {
       .logo > div:last-child {
@@ -886,7 +943,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         white-space: nowrap;
       }
     }
-    @media (max-width: 380px) {
+    @media (max-width: 430px) {
       .logo > div:last-child {
         display: none;
       }
@@ -900,11 +957,11 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
   <div id="dashboard-root" class="app">
     <header class="topbar">
       <div class="logo"><div class="mark">TR</div><div>Tech Radar</div></div>
-      <input id="search" class="search" placeholder="Search findings, tools, sources, or project fit">
+      <input id="search" type="search" class="search" aria-label="Search findings" placeholder="Search findings, tools or sources">
       <div class="top-actions">
-        <a href="/lab" class="button" style="text-decoration:none"><span class="wide-label">Community Lab</span><span class="short-label">Lab</span></a>
+        <a href="/lab" class="button" style="text-decoration:none"><span class="wide-label">Radar Lab</span><span class="short-label">Lab</span></a>
         <button id="release-notes" class="button"><span class="wide-label">Release notes</span><span class="short-label">Notes</span></button>
-        <button id="refresh" class="button" title="Refresh findings"><span class="wide-label">Refresh</span><span class="short-label">Refresh</span></button>
+        <button id="refresh" class="button" title="Refresh findings" aria-label="Refresh findings"><span class="wide-label">Refresh</span><span class="short-label">↻</span></button>
         <button id="unlock" class="button"><span class="wide-label">Unlock</span><span class="short-label">Unlock</span></button>
         <button id="add-url" class="button primary"><span class="wide-label">Add URL</span><span class="short-label">Add</span></button>
       </div>
@@ -949,6 +1006,10 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
             <span><strong id="review-count">0</strong> Review</span>
             <span><strong id="weak-count">0</strong> Weak</span>
           </div>
+          <nav id="owner-tools" class="owner-tools" aria-label="Private Radar Lab" hidden>
+            <a href="/lab#inbox">Research inbox</a>
+            <a href="/lab#ideas">Idea planner</a>
+          </nav>
         </div>
         <div id="finding-list" class="list"></div>
       </aside>
@@ -1166,13 +1227,19 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     }
 
     const triageReasonLabels = {
+      repo_backed: "Repository or docs found",
+      concept_explainer: "Explains a concept",
+      no_public_artifact_expected: "No public tool expected",
+      dm_gated: "Link via message",
+      unresolved_shortlink: "Short link unresolved",
+      unknown_tool: "Tool unidentified",
       concept_only: "Concept only",
       educational_post: "Educational",
-      no_artifact_expected: "No artifact expected",
-      repo_found_source_weak: "Repo weak",
+      no_artifact_expected: "No public tool expected",
+      repo_found_source_weak: "Source unclear",
       incomplete_capture: "Incomplete capture",
       shortlink_unresolved: "Shortlink unresolved",
-      dm_gated_no_link: "DM gated",
+      dm_gated_no_link: "Link via message",
     };
 
     function triageLabel(value) {
@@ -1207,7 +1274,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       return prioritizedQualityReasons(f)
         .map((reason) => {
           const attr = reason.startsWith("triage ") ? "data-triage-chip" : "data-reason-chip";
-          return '<span class="evidence-chip muted" ' + attr + '>' + escapeHtml(reason) + '</span>';
+          return '<span class="evidence-chip muted" ' + attr + '>' + escapeHtml(reason.replace(/^triage /, "")) + '</span>';
         })
         .join("");
     }
@@ -1220,6 +1287,10 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         .filter((label, index, all) => all.indexOf(label) === index)
         .map((label) => '<span class="evidence-chip muted" data-triage-chip>' + escapeHtml(label) + '</span>')
         .join("");
+    }
+
+    function coverageLabel(level) {
+      return level === "strong" ? "Strong coverage" : level === "review" ? "Partial coverage" : "Limited coverage";
     }
 
     function evidenceBadge(value, yes = "yes", no = "not captured") {
@@ -1244,12 +1315,12 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       const q = state.query.trim().toLowerCase();
       if (!q) return true;
       return [
+        f.displayTitle,
         f.title,
+        f.displaySummary,
         f.summary,
-        f.targetProject,
         f.source.platform,
-        f.verdict,
-        f.recommendedAction,
+        ...(state.privateUnlocked ? [f.targetProject, f.verdict, f.recommendedAction] : []),
         ...(f.tags || []),
       ].filter(Boolean).join(" ").toLowerCase().includes(q);
     }
@@ -1407,6 +1478,8 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       $("unlock").querySelector(".wide-label").textContent = state.privateUnlocked ? "Unlocked" : "Unlock";
       $("unlock").querySelector(".short-label").textContent = state.privateUnlocked ? "Sid" : "Unlock";
       $("dashboard-root").classList.toggle("sid-unlocked", state.privateUnlocked);
+      $("owner-tools").hidden = !state.privateUnlocked;
+      $("search").placeholder = state.privateUnlocked ? "Search findings, tools or projects" : "Search findings, tools or sources";
       syncFilterControls();
     }
 
@@ -1442,6 +1515,10 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       ].join("\\n\\n"));
     }
 
+    function projectName(f) {
+      return f.targetProject && !["none", "unknown"].includes(f.targetProject) ? f.targetProject : "";
+    }
+
     function renderList() {
       updateStats();
       const list = $("finding-list");
@@ -1458,10 +1535,10 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       list.innerHTML = findings.map((f) => \`
         <button class="item \${f.id === state.selectedId ? "selected" : ""}" data-id="\${escapeHtml(f.id)}" data-mobile-primary="finding">
           <div class="item-top">
-            <div class="item-title">\${escapeHtml(f.title)}</div>
+            <div class="item-title">\${escapeHtml(f.displayTitle || f.title)}</div>
             <div class="pill \${f.quality.level}">\${f.quality.level}</div>
           </div>
-          <div class="item-meta">\${escapeHtml(f.saved || "unsaved")} · \${escapeHtml(f.source.platform)} · \${escapeHtml(f.quality.score)}/100\${state.privateUnlocked && f.targetProject ? " · " + escapeHtml(f.targetProject) : ""}</div>
+          <div class="item-meta">\${escapeHtml(f.saved || "unsaved")} · \${escapeHtml(f.source.platform)}\${state.privateUnlocked && projectName(f) ? " · " + escapeHtml(projectName(f)) : ""}</div>
           <div class="item-evidence">\${evidenceChips(f)}\${qualityReasonChips(f)}</div>
         </button>\`).join("");
       list.querySelectorAll(".item").forEach((button) => button.addEventListener("click", () => selectFinding(button.dataset.id, { openDetail: true, historyMode: "push" })));
@@ -1599,13 +1676,16 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       });
     }
 
-    function privateSummary(f, d) {
-      if (!state.privateUnlocked || !f.targetProject) return "";
+    function privateSummary(f) {
+      if (!state.privateUnlocked) return "";
+      const record = reviewState.byId.get(f.id);
+      const decision = !record ? "Loading…" : record.unavailable ? "Unavailable" : record.review?.decision || "Undecided";
+      const project = record?.review?.projectSlug || projectName(f) || "No project selected";
       return \`
         <div class="private-strip">
-          <div class="private-cell"><div class="cell-label">Project</div><div class="cell-value">\${escapeHtml(f.targetProject)}</div></div>
-          <div class="private-cell"><div class="cell-label">Decision</div><div class="cell-value">\${escapeHtml(f.recommendedAction)}</div></div>
-          <div class="private-cell"><div class="cell-label">Verdict</div><div class="cell-value">\${escapeHtml(f.verdict)}</div></div>
+          <div class="private-cell"><div class="cell-label">Project</div><div class="cell-value">\${escapeHtml(project)}</div></div>
+          <div class="private-cell"><div class="cell-label">Radar suggests</div><div class="cell-value">\${escapeHtml(f.recommendedAction || "Review")}</div></div>
+          <div class="private-cell"><div class="cell-label">Your decision</div><div class="cell-value">\${escapeHtml(decision)}</div></div>
         </div>\`;
     }
 
@@ -1625,47 +1705,50 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         return;
       }
       const f = d.finding;
-      const personal = state.privateUnlocked && f.targetProject;
+      const personal = state.privateUnlocked;
+      const summary = f.displaySummary || f.summary;
+      const research = d.sections.research || d.sections.tldr || f.summary;
       const mainSections = [
-        workflowMapPanel(f),
-        sectionPanel("Workflow audit", d.sections.workflow),
-        sectionPanel("What it is", d.sections.research || d.sections.tldr || f.summary),
-        sectionPanel("Links", d.sections.links),
+        personal ? sectionPanel("Fit for Sid", d.sections.fit) : "",
+        reviewPanel(f),
+        personal ? sectionPanel("Implementation idea", d.sections.implementation) : "",
+        personal ? sectionPanel("Follow-ups", d.sections.followups) : "",
+        research && research.trim() !== summary?.trim() ? sectionPanel("What it is", research) : "",
         sectionPanel("Public alternatives", d.sections.publicAlternatives || ""),
         sectionPanel("How to try it", d.sections.kickstarter),
-        personal ? sectionPanel("Fit for Sid", d.sections.fit) : "",
+        sectionPanel("Links", d.sections.links),
+        workflowMapPanel(f),
+        sectionPanel("Workflow audit", d.sections.workflow),
         sectionPanel("Source coverage", d.sections.coverage || ""),
-        personal ? sectionPanel("Implementation idea", d.sections.implementation) : "",
         personal ? sectionPanel("Child artifact intake", d.sections.childArtifacts) : "",
-        state.privateUnlocked && d.sections.extendedCapture ? sectionPanel("Extended capture", d.sections.extendedCapture) : "",
-        personal ? sectionPanel("Follow-ups", d.sections.followups) : "",
         recoveryPanel(f),
-        reviewPanel(f),
         sectionPanel("Retry history", d.sections.retryHistory),
-        !state.privateUnlocked ? '<div class="panel"><div class="panel-head">Sid-specific layer</div><div class="panel-body">Unlock when you want to see project fit, recommended action, and implementation notes. The public research above stays open for everyone.</div></div>' : "",
+        personal && d.sections.extendedCapture ? sectionPanel("Extended capture", d.sections.extendedCapture) : "",
       ].filter(Boolean).join("");
       detail.innerHTML = \`
         <div class="detail">
           <div class="mobile-detail-bar">
             <button id="mobile-back" class="mobile-back" data-action="mobile-back">Findings</button>
             <div class="mobile-detail-context">
-              <span>\${escapeHtml(f.quality.level)} signal</span>
+              <span>\${coverageLabel(f.quality.level)}</span>
               <span>\${escapeHtml(f.source.platform)}</span>
             </div>
           </div>
           <section class="hero">
             <div class="hero-main">
-              <div class="breadcrumb">\${personal ? "Sid view" : "Public radar"} / \${escapeHtml(f.source.platform)} / \${escapeHtml(f.quality.level)} signal</div>
-              <div class="headline">\${escapeHtml(f.title)}</div>
-              <div class="summary">\${escapeHtml(f.summary)}</div>
+              <div class="breadcrumb">\${personal ? "Private radar" : "Public radar"} / \${escapeHtml(f.source.platform)} / \${coverageLabel(f.quality.level)}</div>
+              <div class="headline">\${escapeHtml(f.displayTitle || f.title)}</div>
+              <div class="summary">\${escapeHtml(summary)}</div>
+              \${personal && f.triage?.kind === "dm_gated" ? '<div class="owner-note"><strong>Link offered by direct message.</strong> Check the original link before crediting a specific tool.</div>' : ""}
               <div class="hero-actions">
-                \${f.source.url ? '<a class="inline-action primary" href="' + escapeHtml(f.source.url) + '" target="_blank" rel="noopener">Open source</a>' : ""}
+                \${personal ? '<button class="inline-action primary" data-action="review" aria-controls="sid-review-panel">Review finding</button>' : ""}
+                \${f.source.url ? '<a class="inline-action' + (personal ? '' : ' primary') + '" href="' + escapeHtml(f.source.url) + '" target="_blank" rel="noopener">View original</a>' : ""}
                 <button class="inline-action" data-action="copy-build" title="\${state.privateUnlocked ? 'Includes private project fit and implementation notes' : 'Includes source evidence for this finding'}">Copy build prompt</button>
-                \${state.privateUnlocked ? '<button class="inline-action" data-action="copy-next">Copy next step</button>' : '<button class="inline-action" data-action="unlock">Unlock Sid fit</button>'}
+                \${state.privateUnlocked ? '<button class="inline-action" data-action="copy-next">Copy next step</button>' : '<button class="inline-action" data-action="unlock">Unlock private notes</button>'}
               </div>
             </div>
             <div data-copy-fallback hidden><label>Build prompt<textarea readonly rows="8" style="width:100%"></textarea></label></div>
-            \${privateSummary(f, d)}
+            \${privateSummary(f)}
           </section>
           <section class="body-grid">
             <div>
@@ -1674,29 +1757,36 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
             </div>
             <aside class="side">
               <div class="panel"><div class="panel-head">Source check</div><div class="panel-body">
-                <div class="row"><div class="row-label">Evidence quality</div><div class="badge">\${f.quality.score}/100</div></div>
+                <div class="hint">The score measures how much evidence Radar captured. It doesn’t rate the tool.</div>
+                <div class="row"><div class="row-label">Coverage score</div><div class="badge">\${f.quality.score}/100</div></div>
                 <div class="row"><div class="row-label">Caption</div><div class="badge">\${evidenceBadge(f.evidence.caption)}</div></div>
                 <div class="row"><div class="row-label">Transcript</div><div class="badge">\${evidenceBadge(f.evidence.transcript)}</div></div>
-                <div class="row"><div class="row-label">OCR</div><div class="badge">\${evidenceBadge(f.evidence.ocr, "captured", "not captured")}</div></div>
+                <div class="row"><div class="row-label">On-screen text</div><div class="badge">\${evidenceBadge(f.evidence.ocr, "captured", "not captured")}</div></div>
                 <div class="row"><div class="row-label">Repo or docs</div><div class="badge">\${evidenceBadge(f.evidence.repo || f.evidence.docs)}</div></div>
                 \${f.diagnostics?.duplicateGroup ? '<div class="row"><div class="row-label">Duplicate cluster</div><div class="badge">' + escapeHtml(f.diagnostics.duplicateGroup.count) + ' · ' + escapeHtml(f.diagnostics.duplicateGroup.canonicalFindingId) + '</div></div>' : ""}
               </div></div>
               <div class="panel"><div class="panel-head">Triage</div><div class="panel-body">
-                <div class="row"><div class="row-label">Kind</div><div class="badge">\${escapeHtml(f.triage?.kind || "unknown")}</div></div>
+                <div class="row"><div class="row-label">Kind</div><div class="badge">\${escapeHtml(triageLabel(f.triage?.kind || "unknown"))}</div></div>
                 <div class="row"><div class="row-label">Retryable</div><div class="badge">\${f.triage?.retryable ? "yes" : "no"}</div></div>
                 <div class="item-evidence">\${triageChips(f)}</div>
               </div></div>
-              <div class="panel"><div class="panel-head">Why surfaced</div><div class="panel-body">\${escapeHtml(f.quality.reasons.join(", ") || "Needs manual review.")}</div></div>
+              <div class="panel"><div class="panel-head">Why this score?</div><div class="panel-body">\${escapeHtml(f.quality.reasons.join(", ") || "Needs manual review.")}</div></div>
             </aside>
           </section>
         </div>\`;
       detail.querySelectorAll("[data-action]").forEach((button) => button.addEventListener("click", () => {
         if (button.dataset.action === "mobile-back") closeMobileView();
         if (button.dataset.action === "unlock") unlockPrivateView();
+        if (button.dataset.action === "review" && state.privateUnlocked) {
+          const panel = $("sid-review-panel");
+          panel?.scrollIntoView({ block: "start" });
+          panel?.querySelector("[data-review-decision]")?.focus({ preventScroll: true });
+        }
         if (button.dataset.action === "copy-build") copyBuildPrompt(d, detail, state.privateUnlocked);
         if (button.dataset.action === "copy-next") {
-          const text = nextTaskText(f);
-          navigator.clipboard?.writeText(text).then(() => showToast("Next step copied."), () => showToast(text));
+          const text = nextTaskText(f, d.sections.followups);
+          if (!navigator.clipboard?.writeText) return showToast(text);
+          navigator.clipboard.writeText(text).then(() => showToast("Next step copied."), () => showToast(text));
         }
       }));
       detail.querySelectorAll("[data-workflow-finding]").forEach((link) => link.addEventListener("click", (event) => {
@@ -1753,11 +1843,19 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       }
     }
 
-    function nextTaskText(f) {
-      if (f.recommendedAction === "Retry") return "Retry extraction or mark as low-confidence if the source is blocked.";
-      if (f.recommendedAction === "Skip") return "Skip unless a real project pain appears.";
-      if (f.recommendedAction === "Create task") return "Create a small scoped task in " + f.targetProject + " using this finding.";
-      return "Review source evidence, then decide whether this belongs in backlog or should be skipped.";
+    function nextTaskText(f, followups) {
+      if (!state.privateUnlocked) return "";
+      const decision = reviewState.byId.get(f.id)?.review?.decision;
+      const title = (f.displayTitle || f.title) + "\\n";
+      if (decision === "Dismiss") return title + "Dismissed. No further work planned.";
+      if (decision === "Bookmark") return title + "Saved for later. Revisit when the project needs it.";
+      const pending = followups?.match(/^[-*] +\\[ \\] +(.+)$/m)?.[1]?.trim();
+      if (pending) return title + pending;
+      if (decision === "Try") return title + "Write down what success looks like before testing this idea.";
+      if (f.recommendedAction === "Retry") return title + "Check the original source for missing links or text.";
+      if (f.recommendedAction === "Skip") return title + "Set aside unless a specific project needs it.";
+      if (f.recommendedAction === "Create task") return title + "Define one small test for " + (projectName(f) || "your project") + " and how to measure the result.";
+      return title + "Check the original source, then choose Try, Bookmark or Dismiss.";
     }
 
     function isCurrentFindingSelection(id, requestId, historyMode) {
