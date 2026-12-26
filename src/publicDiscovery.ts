@@ -27,12 +27,11 @@ const workflows: Workflow[] = [
       reason:
         "The guide explains how to search for agent skills by task. Try looking up “landing page copy” and read a result before installing anything.",
     },
-    query: "agent skills install",
+    query: '"skills" "search" "install" "agent"',
     description: [
       /\b(?:agent|claude)\w*\b/i,
-      /\bskills?\b/i,
-      /\b(?:find|search|discover)\w*\b/i,
-      /\binstall\w*\b/i,
+      /\b(?:find|search|discover)\w*\b[^.!?;]{0,48}\bskills\b/i,
+      /\binstall(?:s|ing)?\b/i,
     ],
     lead: "finding and installing agent skills",
   },
