@@ -395,6 +395,8 @@ describe("server routes", () => {
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body.audit.total).toBe(1);
+    expect(body.archive.total).toBe(1);
+    expect(body.archive).not.toHaveProperty("actions");
     expect(body.audit.quality.weak).toBe(1);
     expect(body.audit.needsEnrichment).toBe(1);
     expect(body.audit.missingTranscript).toBe(1);

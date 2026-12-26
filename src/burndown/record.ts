@@ -1,65 +1,69 @@
-import fs from "node:fs";
-import { getAppliedMapPath, type AppliedEntry } from "../applied.js";
+import { createHmac } from "node:crypto";
+import { z } from "zod";
+import { LabBriefSchema, LabReviewSchema } from "../lab.js";
 import type { BurndownResult } from "./execute.js";
 import type { BurndownPlan } from "./plan.js";
-import type { LabSnapshot } from "./pick.js";
+import { attemptedFindingIds, type BurndownCandidate, type LabSnapshot } from "./pick.js";
 
-type Fetch = typeof fetch;
+export interface LabClientOptions { baseUrl: string; token: string; fetchImpl?: typeof fetch }
 
-export interface LabClientOptions { baseUrl: string; token: string; fetchImpl?: Fetch }
+const SnapshotSchema = z.object({
+  reviews: z.array(LabReviewSchema.pick({ findingId: true, decision: true, briefId: true, updatedAt: true }).strip()),
+  briefs: z.array(z.object({ findingIds: LabBriefSchema.shape.findingIds })),
+});
 
 export class LabClient {
-  private readonly fetchImpl: Fetch;
+  private readonly fetchImpl: typeof fetch;
   constructor(private readonly options: LabClientOptions) { this.fetchImpl = options.fetchImpl ?? fetch; }
 
-  async request<T>(method: string, pathname: string, body?: unknown): Promise<T> {
+  private async request(pathname: string, body?: unknown) {
     const response = await this.fetchImpl(new URL(pathname, this.options.baseUrl), {
-      method, headers: { authorization: `Bearer ${this.options.token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
-      body: body === undefined ? undefined : JSON.stringify(body) });
-    const text = await response.text();
-    if (!response.ok) throw new Error(`Lab ${method} ${pathname} failed (${response.status}): ${text.slice(0, 300)}`);
-    return JSON.parse(text) as T;
+      method: body ? "POST" : "GET", redirect: "error",
+      headers: { authorization: `Bearer ${this.options.token}`, ...(body ? { "content-type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined });
+    if (body && response.status === 409) return null;
+    if (!response.ok) throw new Error(`Lab request failed (${response.status})`);
+    return response.json();
   }
 
-  state(): Promise<LabSnapshot> { return this.request("GET", "/api/lab"); }
-}
-
-interface Review { findingId: string; decision: string; projectSlug: string | null; briefId: string | null; updatedAt: string }
-interface Brief { id: string; createdAt: string; updatedAt: string; [key: string]: unknown }
-
-/**
- * Saves a Try review (keeping any existing project link), creates or reuses the
- * finding's experiment, then completes it with the run's result and evidence URL.
- */
-export async function recordExperiment(client: LabClient, plan: BurndownPlan, result: BurndownResult, evidenceUrl: string): Promise<Brief> {
-  const id = encodeURIComponent(plan.findingId);
-  const current = await client.request<{ review: Review | null }>("GET", `/api/lab/reviews/${id}`);
-  if (current.review?.decision !== "Try") {
-    await client.request("PUT", `/api/lab/reviews/${id}`, {
-      decision: "Try", rationale: "Picked by the weekly try-soon burndown bot to test its kickstarter.",
-      projectSlug: current.review?.projectSlug ?? null, expectedUpdatedAt: current.review?.updatedAt ?? null });
+  async state(): Promise<LabSnapshot> {
+    return SnapshotSchema.parse(await this.request("/api/lab"));
   }
-  const { brief } = await client.request<{ brief: Brief }>("POST", `/api/lab/reviews/${id}/experiment`,
-    { question: plan.plan.question, successCriteria: plan.plan.successCriteria });
-  const { id: briefId, createdAt: _created, updatedAt, ...fields } = brief;
-  const updated = await client.request<{ brief: Brief }>("PATCH", `/api/lab/briefs/${briefId}`, {
-    ...fields, expectedUpdatedAt: updatedAt,
-    experiment: { question: plan.plan.question, successCriteria: plan.plan.successCriteria, status: result.status,
-      result: result.summary, evidenceUrls: [evidenceUrl] } });
-  return updated.brief;
+
+  async published(candidate: BurndownCandidate): Promise<boolean> {
+    const response = await this.fetchImpl(new URL(`/api/public/findings/${encodeURIComponent(candidate.filename)}`, this.options.baseUrl),
+      { redirect: "error", cache: "no-store" });
+    if (response.status === 404) return false;
+    if (!response.ok) throw new Error(`Public finding lookup failed (${response.status})`);
+    const { finding, sections } = await response.json();
+    return finding?.filename === candidate.filename && finding.isPrivate === false && finding.applied === null &&
+      finding.publicStatus?.state === "published" && finding.publicStatus.publishable === true &&
+      finding.displayTitle === candidate.title && sections?.kickstarter === candidate.kickstarter;
+  }
+
+  // Bind the plan to its original review and guide without disclosing Lab metadata
+  // to the untrusted execution job. Token rotation invalidates outstanding plans.
+  guard(plan: BurndownPlan, candidate: BurndownCandidate, snapshot: LabSnapshot): string {
+    const version = snapshot.reviews.find(review => review.findingId === plan.findingId)?.updatedAt ?? null;
+    return createHmac("sha256", this.options.token)
+      .update(JSON.stringify(["burndown-v1", plan, candidate, version])).digest("hex");
+  }
+
+  async save(plan: BurndownPlan, result: BurndownResult, evidenceUrl: string, expectedUpdatedAt: string | null): Promise<boolean> {
+    const saved = await this.request(`/api/lab/reviews/${encodeURIComponent(plan.findingId)}/burndown`, {
+      expectedUpdatedAt, question: plan.plan.question, successCriteria: plan.plan.successCriteria,
+      status: result.status, result: result.summary, evidenceUrl });
+    if (saved === null) return false;
+    z.object({ id: z.string().uuid() }).parse(saved);
+    return true;
+  }
 }
 
-export function appliedEntryFor(plan: BurndownPlan, result: BurndownResult, evidenceUrl: string): AppliedEntry {
-  return { appliedAt: result.finishedAt.slice(0, 10), link: evidenceUrl,
-    note: `[burndown bot] Kickstarter smoke test passed: ${plan.plan.successCriteria}`.slice(0, 500) };
-}
-
-/** Adds a passed run to tech-radar/applied.json. Never overwrites a human entry. Returns true when the file changed. */
-export function writeAppliedEntry(aiMemoryDir: string, findingId: string, entry: AppliedEntry): boolean {
-  const file = getAppliedMapPath(aiMemoryDir);
-  const map = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown> : {};
-  if (map[findingId]) return false;
-  map[findingId] = entry;
-  fs.writeFileSync(file, `${JSON.stringify(map, null, 2)}\n`);
-  return true;
+export async function recordExperiment(client: LabClient, plan: BurndownPlan, result: BurndownResult,
+  evidenceUrl: string, candidate: BurndownCandidate, guard: string): Promise<boolean> {
+  if (result.findingId !== plan.findingId || candidate.filename !== plan.findingId) throw new Error("Finding mismatch");
+  const state = await client.state();
+  if (attemptedFindingIds(state).has(plan.findingId) || client.guard(plan, candidate, state) !== guard) return false;
+  const review = state.reviews.find(review => review.findingId === plan.findingId);
+  return client.save(plan, result, evidenceUrl, review?.updatedAt ?? null);
 }

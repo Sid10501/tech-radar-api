@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:integration": "INTEGRATION=1 vitest run",
+    "audit:sources": "node --import tsx scripts/audit-sources.ts",
     "backfill:display": "tsx scripts/backfill-display.ts"
   },
   "dependencies": {

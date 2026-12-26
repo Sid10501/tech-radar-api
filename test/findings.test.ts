@@ -1629,3 +1629,110 @@ describe("listFindings()", () => {
     expect(findings[0].diagnostics.duplicateGroup?.id).toBe(findings[1].diagnostics.duplicateGroup?.id);
   });
 });
+
+describe("source-aware evidence scoring", () => {
+  const parse = (body: string) => parseFindingMarkdown("example.md", body);
+  const direct = SAMPLE_FINDING.replace("instagram · [Shawn](https://www.instagram.com/reel/DZmyMFoqCRm/)", "other · [Repo](https://github.com/example/ponytail)");
+
+  it("does not penalize direct text artifacts or count a platform label as a direct source", () => {
+    const textOnly = direct.replace(/## What the post showed[\s\S]*?## What it actually is/, "## What it actually is");
+    const finding = toPublicFinding(parse(textOnly));
+    expect(finding.quality.reasons).toEqual(["repo", "source-backed"]);
+    expect(finding.quality.level).toBe("review");
+    expect(finding.triage.retryable).toBe(false);
+    const mislabeled = parse(textOnly.replace("other · [Repo](https://github.com/example/ponytail)", "github · [Search](https://github.com/search?q=example)"));
+    expect(mislabeled.quality.reasons).not.toContain("source-backed");
+  });
+
+  it("recalculates public coverage before clamping private ownership adjustments", () => {
+    const neutral = (body: string) => body.replace("Target project: ai-memory", "Target project: unknown").replace("#skip", "#watch");
+    const sparse = "# A post\n\n## Fit for Sid\n\n- Target project: none\n- Verdict: `#skip`";
+    expect(parse(direct).quality.score).toBe(100);
+    expect(parse(sparse).quality.score).toBe(0);
+    for (const body of [direct, sparse]) {
+      expect(toPublicFinding(parse(body)).quality).toEqual(toPublicFinding(parse(neutral(body))).quality);
+    }
+  });
+
+  it("ignores private URLs, uncertainty and shortlinks when scoring source material", () => {
+    const baseline = SAMPLE_FINDING.replace("- Repo: https://github.com/example/ponytail", "");
+    const annotated = baseline + "\n- Repo: https://github.com/owner/private\n- Docs: https://example.com\nUnverified. https://t.co/secret\n";
+    const a = toPublicFinding(parse(baseline));
+    const b = toPublicFinding(parse(annotated));
+    expect(b.evidence).toEqual(a.evidence);
+    expect(b.quality).toEqual(a.quality);
+    expect(b.triage).toEqual(a.triage);
+  });
+
+  it.each([
+    ["- Identity: unresolved · Basis: unresolved", "source uncertainty"],
+    ["- reported: It works (evidence: none)", "claims without citations"],
+    ["https://t.co/pending", "unresolved shortlink"],
+    ["## Source coverage\n\nOCR returned text for 1 of 3 listed media items.", "incomplete capture"],
+  ])("limits a rich capture with %s", (line, reason) => {
+    const finding = parse(SAMPLE_FINDING.replace("## Kickstarter guide", line + "\n\n## Kickstarter guide"));
+    for (const row of [finding, toPublicFinding(finding)]) {
+      expect(row.quality.level).not.toBe("strong");
+      expect(row.quality.reasons).toContain(reason);
+      if (reason !== "claims without citations") expect(row.triage.retryable).toBe(true);
+    }
+    if (reason !== "claims without citations") {
+      expect(finding.recommendedAction).toBe("Retry");
+      expect(toPublicFinding(finding).publicStatus.state).toBe("needs_verification");
+    }
+  });
+
+  it("does not confuse positive star counts ending in zero with zero stars", () => {
+    const replace = (count: number) => parse(SAMPLE_FINDING.replace("GitHub stars: 120", count + " GitHub stars"));
+    expect(replace(120).quality.reasons).not.toContain("low repo signal");
+    expect(replace(0).quality.reasons).toContain("low repo signal");
+    expect(toPublicFinding(replace(0)).quality).toEqual(toPublicFinding(replace(120)).quality);
+  });
+});
+
+describe("public reading copy", () => {
+  const repeated = SAMPLE_FINDING
+    .replace("Ponytail is useful as operating-system guidance, not a replacement for Superpowers.",
+      "A reusable senior-dev prompt/rubric. It improves signal-to-noise in AI code review.")
+    .replace("- GitHub stars:", "- How it compares to alternatives:\n  - (none identified)\n- GitHub stars:")
+    .replace("- Repo: https://github.com/example/ponytail", "- (no links found)");
+
+  function readBoth(markdown: string) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "public-copy-"));
+    try {
+      const findings = path.join(dir, "tech-radar", "findings");
+      fs.mkdirSync(findings, { recursive: true });
+      fs.writeFileSync(path.join(findings, "example.md"), markdown);
+      return { detail: getPublicFindingDetail("example.md", dir), original: getFindingDetail("example.md", dir) };
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("removes exact repeats and placeholders after scoring without changing the archive", () => {
+    const { detail, original } = readBoth(repeated);
+    expect(original?.markdown).toBe(repeated);
+    expect(detail?.finding.quality.reasons).toContain("source uncertainty");
+    expect(detail?.sections.tldr).toBe(original?.sections.tldr);
+    expect(detail?.sections.shown).toBe(original?.sections.shown);
+    expect(detail?.sections.research).toContain("GitHub stars: 120");
+    expect(detail?.sections.kickstarter).toBe(original?.sections.kickstarter);
+    expect(detail?.markdown).not.toMatch(/^- What:|Why it matters:|How it compares|none identified|no links found|## Links/m);
+  });
+
+  it("keeps evidence, extra links and differences in wording", () => {
+    const { detail } = readBoth(repeated
+      .replace("- Why it matters: It improves", "- Why it matters: No evidence it improves")
+      .replace("- (no links found)", "- (no links found)\n- Docs: https://example.com")
+      .replace("## Kickstarter guide", "## Research evidence\n\n- reported: No local test (evidence: none)\n\n## Kickstarter guide"));
+    expect(detail?.sections.research).toContain("No evidence it improves");
+    expect(detail?.sections.links).toContain("https://example.com");
+    expect(detail?.markdown).toContain("- reported: No local test (evidence: none)");
+  });
+
+  it("leaves ambiguous template headings in source material alone", () => {
+    const { detail } = readBoth(repeated.replace("Token usage down", "## Links\nToken usage down"));
+    expect(detail?.sections.research).toContain("Why it matters:");
+    expect(detail?.markdown).toContain("- (no links found)");
+  });
+});

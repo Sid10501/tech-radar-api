@@ -137,14 +137,14 @@ describe("finding audit helpers", () => {
       quality: { strong: 0, review: 1, weak: 1 },
       evidence: { caption: 2, transcript: 0, ocr: 1, visualReading: 0, repo: 1, docs: 0 },
       needsEnrichment: 1,
-      missingTranscript: 2,
+      missingTranscript: 1,
       missingRepoOrDocs: 1,
       enrichmentReasons: {
         incomplete_capture: 0,
         weak_quality: 1,
         missing_repo_or_docs: 1,
-        missing_transcript: 2,
-        missing_ocr: 1,
+        missing_transcript: 1,
+        missing_ocr: 0,
         source_uncertainty: 0,
         low_repo_signal: 0,
         concept_only: 0,
@@ -344,5 +344,24 @@ describe("finding audit helpers", () => {
       enrich: 1,
       skip: 1,
     });
+  });
+});
+
+describe("evidence applicability", () => {
+  it("counts only relevant capture gaps and recognizes visual readings independently of OCR", () => {
+    const slides = finding({ captureCoverage: { listed: 3, withText: 0 } });
+    const video = finding({ evidence: { ...slides.evidence, visualReading: true } });
+    expect(enrichmentProfile(slides).reasons).not.toContain("missing_transcript");
+    expect(enrichmentProfile(video).reasons).not.toContain("missing_ocr");
+    expect(auditFindings([slides, video])).toMatchObject({
+      missingTranscript: 1,
+      evidence: { ocr: 0, visualReading: 1 },
+      enrichmentReasons: { missing_transcript: 1, missing_ocr: 1 },
+    });
+  });
+
+  it("omits missing links when a finding explicitly expects no artifact", () => {
+    const lesson = finding({ triage: { kind: "educational_post", retryable: false, reasons: ["no_artifact_expected"] } });
+    expect(auditFindings([lesson])).toMatchObject({ missingRepoOrDocs: 0, enrichmentReasons: { missing_repo_or_docs: 0 } });
   });
 });

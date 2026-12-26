@@ -51,6 +51,11 @@ export const LabReviewSchema = ReviewInputSchema.omit({ expectedUpdatedAt: true 
 }).strict();
 export const FindingExperimentInputSchema = z.object({ question: text, successCriteria: text,
   title: z.string().trim().min(1).max(200), problem: text }).strict();
+const BotResultSchema = z.object({
+  expectedUpdatedAt: z.string().datetime().nullable(),
+  question: text, successCriteria: text,
+  status: z.enum(["passed", "failed", "inconclusive"]), result: text, evidenceUrl: LabUrlSchema,
+}).strict();
 const StateSchema = z.object({ schemaVersion: z.literal(1), evidence: z.array(LabEvidenceSchema).max(500), briefs: z.array(LabBriefSchema).max(500), reviews: z.array(LabReviewSchema).max(500).default([]) }).strict();
 export type LabEvidence = z.infer<typeof LabEvidenceSchema>;
 export type LabBrief = z.infer<typeof LabBriefSchema>;
@@ -142,10 +147,21 @@ export class LabStore {
     this.write(state); return review;
   }
 
-  createFindingExperiment(findingId: string, input: unknown): LabBrief {
+  createFindingExperiment(findingId: string, input: unknown, acceptDraft = false): LabBrief {
     FindingIdSchema.parse(findingId);
     const parsed = FindingExperimentInputSchema.parse(input); const state = this.read();
-    const review = state.reviews.find(value => value.findingId === findingId);
+    let review = state.reviews.find(value => value.findingId === findingId);
+    if (acceptDraft) {
+      if ((review && (review.decision !== "Try" || review.briefId)) ||
+          state.briefs.some(brief => brief.findingIds.includes(findingId)))
+        throw new LabConflictError("Review or experiment already exists");
+      if (!review) {
+        const now = new Date().toISOString();
+        review = { findingId, decision: "Try", rationale: "Accepted an idea planner draft.",
+          projectSlug: null, briefId: null, createdAt: now, updatedAt: now };
+        state.reviews.push(review);
+      }
+    }
     if (!review || review.decision !== "Try") throw new Error("Save a Try review before creating an experiment");
     if (review.briefId) {
       const linked = state.briefs.find(value => value.id === review.briefId);
@@ -161,6 +177,37 @@ export class LabStore {
     review.briefId = brief.id;
     review.updatedAt = new Date(Math.max(Date.now(), Date.parse(review.updatedAt) + 1)).toISOString();
     this.write(state); return brief;
+  }
+
+  // One synchronous transaction. Never reuse a human brief or update their decision.
+  recordBurndown(findingId: string, finding: { title: string; summary: string }, input: unknown): LabBrief {
+    FindingIdSchema.parse(findingId);
+    const parsed = BotResultSchema.parse(input);
+    const state = this.read();
+    const previous = state.reviews.find(review => review.findingId === findingId);
+    if ((previous?.updatedAt ?? null) !== parsed.expectedUpdatedAt ||
+        (previous && (previous.decision !== "Try" || previous.briefId)) ||
+        state.briefs.some(brief => brief.findingIds.includes(findingId))) {
+      throw new LabConflictError("Review or experiment changed since planning");
+    }
+    const now = new Date(Math.max(Date.now(), previous ? Date.parse(previous.updatedAt) + 1 : 0)).toISOString();
+    const brief = LabBriefSchema.parse({
+      id: randomUUID(), createdAt: now, updatedAt: now, title: finding.title.slice(0, 200),
+      problem: finding.summary || finding.title, workarounds: [], disagreements: [], existingSolutions: [],
+      projectSlug: previous?.projectSlug ?? null, findingIds: [findingId], evidenceIds: [], visibility: "private",
+      experiment: { question: parsed.question, successCriteria: parsed.successCriteria, status: parsed.status,
+        result: `[burndown bot] ${parsed.result}`, evidenceUrls: [parsed.evidenceUrl] },
+    });
+    if (previous) {
+      previous.briefId = brief.id;
+      previous.updatedAt = now;
+    } else {
+      state.reviews.push({ findingId, decision: "Try", rationale: "Weekly bot smoke test of the Kickstarter guide.",
+        projectSlug: null, briefId: brief.id, createdAt: now, updatedAt: now });
+    }
+    state.briefs.unshift(brief);
+    this.write(state);
+    return brief;
   }
 
   publicFeed() {

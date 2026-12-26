@@ -1,12 +1,12 @@
 name: Try-soon burndown
 
 # Weekly: pick one #try-soon finding, run its kickstarter in a throwaway repo,
-# record pass/fail as a Lab experiment. Passes are added to ai-memory's applied.json.
+# record a private Lab experiment. Only the owner marks a finding as tried.
 #
 # Setup (repo Settings > Secrets and variables > Actions):
 #   secrets.ANTHROPIC_API_KEY   plan stage
 #   secrets.RADAR_AUTH_TOKEN    same value as the service's AUTH_TOKEN
-#   secrets.AI_MEMORY_TOKEN     fine-grained PAT, Contents read/write on Sid10501/ai-memory
+#   secrets.AI_MEMORY_TOKEN     fine-grained PAT, Contents read on Sid10501/ai-memory
 #   vars.RADAR_URL              e.g. https://<your-railway-domain>
 
 on:
@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Plan and execute, but do not write to the Lab or applied.json"
+        description: "Plan and execute, but do not write to the Lab"
         type: boolean
         default: true
       batch:
@@ -39,11 +39,13 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - uses: actions/checkout@v4
         with:
           repository: Sid10501/ai-memory
           token: ${{ secrets.AI_MEMORY_TOKEN }}
           path: ai-memory
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with: { node-version: "24", cache: npm }
       - run: npm ci
@@ -85,11 +87,13 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - uses: actions/checkout@v4
         with:
           repository: Sid10501/ai-memory
           token: ${{ secrets.AI_MEMORY_TOKEN }}
           path: ai-memory
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with: { node-version: "24", cache: npm }
       - run: npm ci
@@ -101,13 +105,3 @@ jobs:
           EVIDENCE_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RADAR_URL: ${{ vars.RADAR_URL }}
           RADAR_AUTH_TOKEN: ${{ secrets.RADAR_AUTH_TOKEN }}
-      - name: Commit applied.json
-        if: env.DRY_RUN != 'true'
-        working-directory: ai-memory
-        run: |
-          git diff --quiet -- tech-radar/applied.json && exit 0
-          git config user.name "try-soon-burndown[bot]"
-          git config user.email "burndown-bot@users.noreply.github.com"
-          git add tech-radar/applied.json
-          git commit -m "tech-radar: burndown bot marks passed kickstarter as applied"
-          git push

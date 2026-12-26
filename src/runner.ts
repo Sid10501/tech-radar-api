@@ -8,8 +8,9 @@ import { extract } from "./extract.js";
 import { runResearch } from "./agents/research.js";
 import { runImplementation } from "./agents/implementation.js";
 import { composeFinding } from "./compose.js";
-import { AiMemoryRepo, acquireAiMemoryRepoMutation, setupSshKey } from "./git.js";
-import type { AiMemoryRepoOptions } from "./git.js";
+import { AiMemoryRepo, acquireAiMemoryRepoMutation, archivedChildUrls, setupSshKey } from "./git.js";
+import { childRepo, isGithubChild, inboxUrlKey, parseInboxLine, rowRunId, immediateChildLimit, extractGithubChild } from "./lib/inboxLifecycle.js";
+import type { AiMemoryRepoOptions, InboxRow } from "./git.js";
 import { enrichLinksFromExtract } from "./linkEnrichment.js";
 import { extractTextWithVision } from "./visionOcr.js";
 import { visualEvidence } from "./videoEvidence.js";
@@ -54,6 +55,7 @@ export interface Run {
   requestedSlide?: number;
   deduplicatedToRunId?: string;
   videoReading?: VideoReadingResult;
+  childIntake?: string;
 }
 
 export interface SocialVideoOrigin {
@@ -91,29 +93,45 @@ function sendTelegram(text: string): void {
 
 // Complete working set; history endpoints apply their own presentation cap.
 const runs = new Map<string, Run>();
+const archivedChildren = new Set<string>();
+
+function recoveryKey(url: string): string {
+  return inboxUrlKey(canonicalizeIfPossible(url));
+}
 
 export function hydrateRunsFromInbox(inboxPath: string): void {
   if (!fs.existsSync(inboxPath)) return;
   const content = fs.readFileSync(inboxPath, "utf8");
-  const rows = content
-    .split("\n")
-    .filter((l) => l.startsWith("|") && !l.startsWith("| Date") && !l.startsWith("|---") && !l.includes("<!-- "));
+  const rows = content.split("\n").map(parseInboxLine).filter((row): row is InboxRow => !!row);
+  const completed = new Set(rows.filter(row => row.status === "processed" && !row.finding?.includes("stockbot:"))
+    .map(row => recoveryKey(row.url)));
+  const claimed = new Set(rows.filter(row => rowRunId(row) && ["pending", "running"].includes(row.status))
+    .map(row => recoveryKey(row.url)));
+  const archived = archivedChildUrls(path.join(path.dirname(inboxPath), "findings"));
+  for (const url of archived) archivedChildren.add(url);
 
   for (const row of rows) {
-    const cols = row.split("|").map((c) => c.trim()).filter((_, i) => i > 0 && i < 6);
-    const [date, url, status, finding, error] = cols;
-    if (!url || !status) continue;
+    const { date, url, status, finding, error } = row;
+    const persistedRunId = rowRunId(row);
+    const child = error?.startsWith("child of ") ? error : undefined;
+    if (status === "pending" || status === "running") {
+      const key = recoveryKey(url);
+      if (isGithubChild(url, child) && (!childRepo(url) || archived.has(key))) continue;
+      if (!persistedRunId && (completed.has(key) || claimed.has(key))) continue;
+      claimed.add(key);
+    }
     const validStatus = ["pending", "running", "awaiting_media", "downstream_pending", "processed", "partial", "needs_review", "failed", "skipped"].includes(status)
       ? (status as Run["status"])
       : "processed";
     const recoveredStatus = validStatus === "running" ? "pending" : validStatus;
-    const persistedRunId = finding?.match(/(?:^|;)run:([A-Za-z0-9-]+)/)?.[1];
     const downstreamAnalysisId = finding?.match(/(?:^|;)stockbot:([^;|]+)/)?.[1];
     const persistedFinding = finding?.split(";").find((part) => part.endsWith(".md"));
     const inboxRun: Run = {
       id: persistedRunId ?? randomUUID(),
       url,
       status: recoveredStatus,
+      ...(child && { childIntake: child }),
+      ...(persistedRunId && recoveredStatus === "pending" && { intent: "technology" }),
       startedAt: date ? `${date}T00:00:00.000Z` : new Date().toISOString(),
       findingPath: persistedFinding ? `tech-radar/findings/${persistedFinding}` : undefined,
       error: error || undefined,
@@ -121,6 +139,12 @@ export function hydrateRunsFromInbox(inboxPath: string): void {
       downstreamStatus: downstreamAnalysisId ? recoveredStatus : undefined,
       financeHandoffCompleted: Boolean(downstreamAnalysisId),
     };
+    // Defer claiming anonymous GitHub children until recovery has reconciled
+    // durable state and applied the startup budget. Do not persist spare IDs.
+    if (!persistedRunId && recoveredStatus === "pending" && isGithubChild(url, child)) {
+      runs.set(inboxRun.id, inboxRun);
+      continue;
+    }
     let richer: Run | undefined;
     const stateDir = runStateDir();
     if (persistedRunId && stateDir) {
@@ -199,6 +223,9 @@ function cleanupRunArtifacts(run: Run): void {
 const executingRuns = new Set<string>();
 
 export function recoverAndEnqueueRuns(opts: RunPipelineOptions = {}, enqueue: (run: Run, opts: RunPipelineOptions) => void = (run, options) => { void executeRegisteredPipeline(run, options).catch(() => {}); }): number {
+  // Unclaimed GitHub work must still exist in the current INBOX. Old snapshots
+  // of anonymous rows may outlive a retry, cancellation, or manual submission.
+  const inboxIds = new Set(runs.keys());
   const stateDir = runStateDir();
   if (stateDir && fs.existsSync(stateDir)) {
     for (const name of fs.readdirSync(stateDir).filter((entry) => entry.endsWith(".json"))) {
@@ -223,6 +250,16 @@ export function recoverAndEnqueueRuns(opts: RunPipelineOptions = {}, enqueue: (r
       } catch { /* ignore malformed sidecars */ }
     }
   }
+  // Old INBOX rows may already have been persisted with a generated run ID.
+  // Reconcile after loading disk state and upload sidecars, before dispatch.
+  const completed = new Set([...runs.values()].filter(run =>
+    run.status === "processed" && (run.intent ?? "technology") === "technology" && !run.downstreamAnalysisId
+  ).map(run => recoveryKey(run.url)));
+  const explicit = new Set([...runs.values()].filter(run =>
+    run.status === "pending" && run.intent === "technology"
+  ).map(run => recoveryKey(run.url)));
+  let remaining = immediateChildLimit();
+  const claimed = new Set<string>();
   let enqueued = 0;
   for (const run of runs.values()) {
     if (["processed", "partial", "failed", "skipped", "needs_review", "downstream_pending"].includes(run.status)) {
@@ -235,6 +272,26 @@ export function recoverAndEnqueueRuns(opts: RunPipelineOptions = {}, enqueue: (r
       storeRun(run);
     }
     if (!["pending", "awaiting_media"].includes(run.status) || executingRuns.has(run.id)) continue;
+    if (run.status === "pending" && !run.mediaPath && !run.downstreamAnalysisId) {
+      const key = recoveryKey(run.url);
+      const intent = run.intent ?? "technology";
+      const identity = `${intent}:${key}`;
+      // Older hydrated rows only recorded their provenance in the error cell.
+      if (!run.childIntake && run.error?.startsWith("child of ")) run.childIntake = run.error;
+      const githubChild = isGithubChild(run.url, run.childIntake);
+      const unclaimed = githubChild && !run.intent && !run.origin;
+      if ((intent === "technology" && completed.has(key)) || claimed.has(identity) ||
+          (githubChild && (!childRepo(run.url) || archivedChildren.has(key))) ||
+          (unclaimed && (!inboxIds.has(run.id) || !remaining || explicit.has(key)))) {
+        runs.delete(run.id);
+        continue;
+      }
+      if (unclaimed) {
+        remaining--;
+        run.intent = "technology";
+      }
+      claimed.add(identity);
+    }
     enqueued++;
     enqueue(run, opts);
   }
@@ -503,14 +560,22 @@ async function executeRegisteredPipeline(run: Run, opts: RunPipelineOptions): Pr
 
     const today = new Date().toISOString().slice(0, 10);
 
-    // Write pending inbox row immediately
-    await repo.updateInbox({ url, status: "pending", finding: `run:${run.id}`, date: today });
+    // The checkout may have advanced since startup or parent dispatch.
+    const githubChild = isGithubChild(url, run.childIntake);
+    if (githubChild && repo.childAlreadyResolved(url)) {
+      run.status = "skipped";
+      run.error = "Child repository already covered";
+      run.finishedAt = new Date().toISOString();
+      storeRun(run);
+      return { runId, findingPath: "" };
+    }
+    await repo.updateInbox({ url, status: "pending", finding: `run:${run.id}`, date: today, error: run.childIntake });
     await repo.commitAndPush(`tech-radar: pending ${url.slice(0, 60)}`);
 
     // Step 1: Extract
     let extractResult = run.mediaPath
       ? await extractLocalMedia({ runId, mediaPath: run.mediaPath, workDir: extractionWorkDir })
-      : await extract(url, { outDir: extractionWorkDir });
+      : githubChild ? await extractGithubChild(url) : await extract(url, { outDir: extractionWorkDir });
     if (run.requestedSlide && extractResult.instagram_capture) extractResult.instagram_capture.requested_index = run.requestedSlide;
     if (run.originalName) extractResult.title = run.originalName;
 
@@ -533,7 +598,7 @@ async function executeRegisteredPipeline(run: Run, opts: RunPipelineOptions): Pr
         : extractResult.status === "failed"
         ? (extractResult.error ?? "extract failed")
         : "no caption, transcript, or visual text";
-      await repo.updateInbox({ url, status: "skipped", finding: null, date: today, error: skipReason });
+      await repo.updateInbox({ url, status: "skipped", finding: null, date: today, error: skipReason }, runId);
       await repo.commitAndPush(`tech-radar: skipped ${url.slice(0, 60)}`);
 
       run.status = "skipped";
@@ -545,9 +610,9 @@ async function executeRegisteredPipeline(run: Run, opts: RunPipelineOptions): Pr
       return { runId, findingPath: "" };
     }
 
-    const enrichedExtract = await extractAndEnrich(extractResult);
+    const enrichedExtract = githubChild ? extractResult : await extractAndEnrich(extractResult);
     let findingPath = "";
-    let childCount = 0;
+    const children: InboxRow[] = [];
     let preservedCoverage = false;
     let findingFilename = "";
     const activeRepo = repo;
@@ -565,8 +630,10 @@ async function executeRegisteredPipeline(run: Run, opts: RunPipelineOptions): Pr
         preservedCoverage = !!write.preservedCoverage;
         if (!preservedCoverage) {
           await activeRepo.updateIndex({ date: today, title: sharedExtract.title ?? write.filename, finding: write.filename, targetProject: implementationResult.target_project });
-          for (const row of childArtifactInboxRows(sharedExtract, { date: today, parentFinding: write.filename })) {
-            if (await activeRepo.updateInboxIfMissing(row)) childCount++;
+          if (!run.childIntake) {
+            for (const row of childArtifactInboxRows(sharedExtract, { date: today, parentFinding: write.filename })) {
+              if (await activeRepo.updateInboxIfMissing(row)) children.push(row);
+            }
           }
         }
         findingPath = `tech-radar/findings/${write.filename}`;
@@ -638,9 +705,13 @@ async function executeRegisteredPipeline(run: Run, opts: RunPipelineOptions): Pr
     const inboxFinding = hasFinance
       ? [findingFilename || null, `stockbot:${run.downstreamAnalysisId}`, `run:${run.id}`].filter(Boolean).join(";")
       : findingFilename;
-    await repo.updateInbox({ url, status: run.status, finding: inboxFinding || null, date: today, error: inboxError });
+    await repo.updateInbox({ url, status: run.status, finding: inboxFinding || null, date: today, error: inboxError }, runId);
     await repo.commitAndPush(hasFinance ? `tech-radar: StockBot handoff ${run.id}` : `tech-radar: ${run.status} ${run.id}`);
     storeRun(run);
+
+    if (run.status === "processed" && !run.childIntake && findingFilename) {
+      dispatchGithubChildren(children, opts);
+    }
 
     if (terminalFinanceStatus) {
       const link = run.downstreamDetailUrl ? `\n${run.downstreamDetailUrl}` : "";
@@ -658,7 +729,7 @@ async function executeRegisteredPipeline(run: Run, opts: RunPipelineOptions): Pr
     } else if (!requestedFinance && findingFilename) {
       const repoUrl = process.env["AI_MEMORY_REPO_URL"] ?? "";
       const fileLink = repoUrl ? `${repoUrl}/blob/master/${findingPath}` : findingPath;
-      const childNote = childCount > 0 ? `\nQueued child artifacts: ${childCount}` : "";
+      const childNote = children.length > 0 ? `\nSaved child artifacts: ${children.length}` : "";
       sendTelegram(`✅ *Tech Radar finding ready*\n\n[${findingFilename.replace(".md", "")}](${fileLink})\n\nSource: ${url.slice(0, 60)}${childNote}`);
     }
 
@@ -673,7 +744,7 @@ async function executeRegisteredPipeline(run: Run, opts: RunPipelineOptions): Pr
     // Best-effort: try to mark inbox as failed
     try {
       const today = new Date().toISOString().slice(0, 10);
-      await repo?.updateInbox({ url, status: "failed", finding: null, date: today, error: run.error });
+      await repo?.updateInbox({ url, status: "failed", finding: null, date: today, error: run.error }, runId);
       await repo?.commitAndPush(`tech-radar: failed ${url.slice(0, 60)}`);
     } catch {
       // ignore secondary errors
@@ -688,6 +759,25 @@ async function executeRegisteredPipeline(run: Run, opts: RunPipelineOptions): Pr
     } finally {
       releaseMutation?.();
       executingRuns.delete(runId);
+    }
+  }
+}
+
+function dispatchGithubChildren(rows: InboxRow[], opts: RunPipelineOptions): void {
+  let remaining = immediateChildLimit();
+  for (const row of rows) {
+    if (!remaining) return;
+    if (!childRepo(row.url) || !row.error || findRunByUrl(row.url)) continue;
+    try {
+      const child = registerPipelineRun(row.url, { intent: "technology" });
+      child.childIntake = row.error;
+      remaining--;
+      // The shared checkout lock serializes these behind the committed parent.
+      // Never await a child while the parent holds that lock.
+      const { remoteUrl, localDir, aiMemoryDir } = opts;
+      void executeRegisteredPipeline(child, { remoteUrl, localDir, aiMemoryDir }).catch(() => {});
+    } catch {
+      // Registration failed. The committed pending row is still recoverable.
     }
   }
 }

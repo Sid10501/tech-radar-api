@@ -1,4 +1,4 @@
-import type { FindingSummary, PublicFindingSummary } from "./findings.js";
+import { missingMedia, type FindingSummary, type PublicFindingSummary } from "./findings.js";
 
 import type { LabReview } from "./lab.js";
 import type { CaptureCoverage } from "./lib/captureCoverage.js";
@@ -177,9 +177,12 @@ function enrichmentReasonsFor(finding: FindingSummary | PublicFindingSummary): E
     if (!reasons.includes(reason)) reasons.push(reason);
   };
   if (finding.quality.level === "weak") add("weak_quality");
-  if (!hasPublicArtifactEvidence(finding)) add("missing_repo_or_docs");
-  if (!finding.evidence.transcript) add("missing_transcript");
-  if (!finding.evidence.ocr) add("missing_ocr");
+  if (!hasPublicArtifactEvidence(finding) && !finding.triage?.reasons.includes("no_artifact_expected")) {
+    add("missing_repo_or_docs");
+  }
+  const gaps = missingMedia(finding.source, finding.evidence, finding.captureCoverage);
+  if (gaps.transcript) add("missing_transcript");
+  if (gaps.visual) add("missing_ocr");
   if (finding.quality.reasons.includes("source uncertainty")) add("source_uncertainty");
   if (finding.quality.reasons.includes("low repo signal")) add("low_repo_signal");
   for (const reason of finding.triage?.reasons ?? []) add(reason);
@@ -219,8 +222,6 @@ export function auditFindings(findings: FindingSummary[], limit = 15): PrivateFi
     const profile = enrichmentProfile(finding);
     if (profile.status === "needs-enrichment") summary.needsEnrichment += 1;
     countReasons(summary, profile.reasons);
-    if (!finding.evidence.transcript) summary.missingTranscript += 1;
-    if (!hasPublicArtifactEvidence(finding)) summary.missingRepoOrDocs += 1;
   }
 
   return summary;
@@ -244,8 +245,6 @@ export function auditPublicFindings(findings: PublicFindingSummary[], limit = 15
     const profile = publicEnrichmentProfile(finding);
     if (profile.status === "needs-enrichment") summary.needsEnrichment += 1;
     countReasons(summary, profile.reasons);
-    if (!finding.evidence.transcript) summary.missingTranscript += 1;
-    if (!hasPublicArtifactEvidence(finding)) summary.missingRepoOrDocs += 1;
   }
 
   return summary;
@@ -302,6 +301,8 @@ function countEvidence(summary: FindingAuditSummary, finding: FindingSummary | P
 
 function countReasons(summary: FindingAuditSummary, reasons: EnrichmentReason[]): void {
   for (const reason of reasons) {
+    if (reason === "missing_transcript") summary.missingTranscript += 1;
+    if (reason === "missing_repo_or_docs") summary.missingRepoOrDocs += 1;
     summary.enrichmentReasons[reason] += 1;
   }
 }

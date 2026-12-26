@@ -30,6 +30,12 @@ Four ways, pick whichever fits your workflow:
 
 ---
 
+## From links to experiments
+
+Open the owner [research inbox](docs/ops/source-inbox.md) to group selected Gmail newsletters and public X posts into questions worth testing. All integrations are off until configured.
+
+Preview up to five links in Telegram with `/batch`, then send `/batch run` with the same links to start research. In the owner workspace at `/lab`, open **Idea planner** to see which findings could become experiments. The shortlist is free to preview. Automatic follow-up and paid idea drafting are opt-in. See [intake and idea automation](docs/ops/idea-automation.md) for limits and setup.
+
 ## How it works
 
 ```
@@ -436,6 +442,15 @@ Set `LAB_STATE_DIR` to persistent private storage, or it defaults to `$RUN_STATE
 The portfolio `/universe` consumes `/api/public/lab` from its existing radar API setting. Connections derive from recorded project/finding/evidence IDs and saved application links. Missing or unreachable Lab data is explicitly unavailable; no sample experiments are substituted. A project/finding reference is an owner assertion and must match a real slug/filename; the API validates syntax and the portfolio omits dangling connections.
 
 ## Research and video evidence controls
+
+### Check the public research archive
+
+Run `npm run --silent audit:sources -- /path/to/ai-memory` to count source gaps and list a first review task for each affected public note. This local report reads the existing archive. It never starts a job, contacts a creator, calls a model or changes a finding. For deployed counts, `GET /api/public/audit` keeps the latest 15 under `audit` and adds the full public set under `archive`.
+
+- Check incomplete slides and unresolved links first. Some posts require manual access. Repeating an extraction cannot supply a gated resource.
+- The public score measures the source material. A missing transcript matters for a video. A known slide capture is assessed against its slide counts. Project fit, private verdicts and repository popularity do not affect public coverage.
+- A reported tool role can cite an explicit matching caption link, including in older public notes. A linked project does not verify a capability. A claim about the whole workflow still needs its own evidence. Read-time attribution leaves archived files unchanged.
+- The preview of a proposed trial is generated from public research. Keep hands-on observations in the separate application record.
 
 Set `RESEARCH_DEEP_REVIEW=1` to add bounded primary README, release, and issue review. Collector-owned source receipts and retrieval limitations accompany each finding. Unknown metadata remains null; `source_verified` verifies an exact quotation, not upstream functionality. The research model cannot mark work locally tested, and generated implementation code stays labeled pseudocode. Checked-in dated project manifests under AI Memory `projects/` supply stack context; refresh them when dependencies or architecture change.
 
