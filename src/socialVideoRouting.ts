@@ -13,14 +13,26 @@ export interface SocialVideoClassification {
 }
 export type SocialVideoModelClassifier = (extract: ExtractResult) => Promise<SocialVideoClassification>;
 
+const CASHTAG = /\$[A-Z]{1,6}\b/;
 const FINANCE_SIGNALS = [
-  /\$[A-Z]{1,6}\b/,
+  CASHTAG,
   /\b(?:stock|shares?|ticker|earnings|price target|dividend|market cap|bullish|bearish|buy|sell|portfolio|ETF)\b/i,
   /\b(?:NYSE|NASDAQ|TSX|ASX|LSE)\b/i,
 ];
 const TECHNOLOGY_SIGNALS = [
   /\b(?:github|open[- ]source|SDK|API|framework|repository|developer tool|software|library|package|npm|python|typescript)\b/i,
 ];
+
+// Only mask the incidental phrase. A ticker or market term elsewhere still routes to StockBot.
+function withoutIncidentalFinancePhrases(text: string): string {
+  return text
+    .replace(/\bstock[- ]+(?:footage|photos?|images?|videos?)\b/gi, " ")
+    .replace(/\bshare +(?:this|it) +(?:with|post|video|reel|link|tool)\b/gi, " ")
+    .replace(/\bshares +(?:(?:modern|personal) +)?security +(?:tips|practices|preferences)\b/gi, " ")
+    .replace(/\bwhat +you +sell(?=\s*(?:[.,!?]|$))/gim, " ")
+    .replace(/\b(?:buy(?: +or +sell)?|sell) +(?:(?:a|the|this|your) +)?(?:products?|software|tools?|courses?|services?)\b/gi, " ")
+    .replace(/\b(?:developer|design|coding) +portfolio\b/gi, " ");
+}
 
 export function canonicalizeSocialUrl(rawUrl: string): string {
   const parsed = new URL(rawUrl);
@@ -62,8 +74,9 @@ export async function classifySocialVideo(
   const combined = [extract.title, extract.caption, extract.transcript, extract.visual_text, videoReadingText(extract), ...(extract.hashtags ?? [])]
     .filter(Boolean)
     .join("\n");
-  const finance = FINANCE_SIGNALS.reduce((score, signal) => score + Number(signal.test(combined)), 0);
   const technology = TECHNOLOGY_SIGNALS.reduce((score, signal) => score + Number(signal.test(combined)), 0);
+  const financeText = technology && !CASHTAG.test(combined) ? withoutIncidentalFinancePhrases(combined) : combined;
+  const finance = FINANCE_SIGNALS.reduce((score, signal) => score + Number(signal.test(financeText)), 0);
   if (finance > 0 && technology > 0) return { category: "mixed", confidence: 0.9, reasons: ["deterministic finance and technology signals"] };
   if (finance >= 2) return { category: "finance", confidence: 0.9, reasons: ["deterministic finance signals"] };
   if (technology >= 1) return { category: "technology", confidence: 0.9, reasons: ["deterministic technology signals"] };

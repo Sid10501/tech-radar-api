@@ -148,6 +148,15 @@ describe("social-video runner routing", () => {
     expect(stockBotCompletionNotification({ ...({ status: "needs_review", results: [], error: null } as any) }, "https://stocks.example/review/1"))
       .toBe("⚠️ *Stock analysis needs review — action required*\nNo result details\nhttps://stocks.example/review/1");
   });
+  it("skips the StockBot handoff for a stock footage tool while preserving the original extract", async () => {
+    const extract = { ...enriched, title: "Open source video software", caption: "Share this with a developer",
+      transcript: "The Python script finds stock footage.", visual_text: null, hashtags: [] };
+    const finance = vi.fn();
+    const result = await routeEnrichedExtract(extract, "auto", { technology: async source => source.caption, finance });
+    expect(result.technology).toBe("Share this with a developer");
+    expect(finance).not.toHaveBeenCalled();
+  });
+
   it("runs mixed extraction through technology and finance handlers exactly once", async () => {
     const technology = vi.fn(async () => "finding.md");
     const finance = vi.fn(async () => ({ analysisId: "analysis-1", status: "pending", deduplicated: false }));

@@ -52,6 +52,46 @@ describe("classifySocialVideo", () => {
     expect(fallback).not.toHaveBeenCalled();
   });
 
+  it.each([
+    "Python script for stock footage and stock photos",
+    "GitHub tools. Share this with a developer!",
+    "Security software: engineer shares modern security tips",
+    "GitHub outreach software asks what you sell.",
+    "An API to buy or sell a product",
+    "Build a developer portfolio with TypeScript",
+  ])("keeps ordinary technology phrases out of StockBot: %s", async (caption) => {
+    const result = await classifySocialVideo({ ...baseExtract, caption }, "auto", vi.fn());
+    expect(result.category).toBe("technology");
+  });
+
+  it.each([
+    "buy shares of X",
+    "SK Telecom shares this week",
+    "Acme Corp stock",
+    "sell stock",
+    "$NVDA",
+    "$SHARE this post",
+    "$STOCK footage",
+    "$DESIGN portfolio",
+    "NYSE: SKM",
+    "dividend",
+    "price target",
+    "ETF portfolio",
+    "stock footage company earnings",
+  ])("keeps the finance signal alongside ordinary technology phrases: %s", async (signal) => {
+    const caption = "GitHub stock footage tools. Share this with a developer. " + signal;
+    const result = await classifySocialVideo({ ...baseExtract, caption }, "auto", vi.fn());
+    expect(result.category).toBe("mixed");
+  });
+
+  it("keeps standalone fallback and explicit finance intent independent of technology phrase filtering", async () => {
+    const fallback = vi.fn(async () => ({ category: "other" as const, confidence: 1, reasons: [] }));
+    const extract = { ...baseExtract, caption: "Share this with a developer" };
+    expect((await classifySocialVideo(extract, "auto", fallback)).category).toBe("other");
+    expect((await classifySocialVideo({ ...extract, title: "GitHub" }, "finance", fallback)).category).toBe("finance");
+    expect(fallback).toHaveBeenCalledOnce();
+  });
+
   it("classifies deterministic finance, technology, and mixed signals first", async () => {
     const fallback = vi.fn();
     await expect(classifySocialVideo({ ...baseExtract, transcript: "$NVDA earnings price target buy shares" }, "auto", fallback))
