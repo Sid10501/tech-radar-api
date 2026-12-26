@@ -25,7 +25,7 @@ import {
   type SocialVideoIntent,
   type SocialVideoModelClassifier,
 } from "./socialVideoRouting.js";
-import { SocialVideoEvidenceV1Schema, type SocialVideoEvidenceV1 } from "./schemas/socialVideoEvidence.js";
+import { MAX_SOURCE_TITLE_LENGTH, SocialVideoEvidenceV1Schema, type SocialVideoEvidenceV1 } from "./schemas/socialVideoEvidence.js";
 import { StockBotClient, type StockBotSubmission } from "./stockbotClient.js";
 import { stockBotErrorText, type StockBotCompletionEvent } from "./stockbotCallback.js";
 import { extractLocalMedia } from "./localMedia.js";
@@ -881,6 +881,13 @@ export async function routeEnrichedExtract(
   return result;
 }
 
+function boundedSourceTitle(title: string | null | undefined): string | undefined {
+  if (title == null || title.length <= MAX_SOURCE_TITLE_LENGTH) return title ?? undefined;
+  const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(title);
+  const prefix = title.slice(0, graphemes.containing(MAX_SOURCE_TITLE_LENGTH)!.index);
+  return prefix.trim() ? prefix : undefined;
+}
+
 export function buildSocialVideoEvidence(input: {
   extract: ExtractResult;
   classification: SocialVideoClassification;
@@ -924,7 +931,7 @@ export function buildSocialVideoEvidence(input: {
       canonicalUrl: contractCanonicalUrl,
       platform: uploaded ? "upload" : input.extract.platform,
       externalId: uploaded ? input.runId : externalIdFromUrl(input.canonicalUrl),
-      title: input.extract.title ?? undefined,
+      title: boundedSourceTitle(input.extract.title),
       creator: input.extract.creator ?? undefined,
       publishedAt,
       durationSeconds,

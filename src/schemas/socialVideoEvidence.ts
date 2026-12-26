@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+export const MAX_SOURCE_TITLE_LENGTH = 1_000;
 const MAX_MEDIA_SECONDS = 1_800;
 const MAX_MEDIA_MS = MAX_MEDIA_SECONDS * 1_000;
 
@@ -45,7 +46,7 @@ export const SocialVideoEvidenceV1Schema = z.object({
     canonicalUrl: z.string().url().min(8).max(2_048).refine((value) => /^https?:\/\//.test(value)),
     platform: boundedIdentifier(40),
     externalId: boundedIdentifier(300).nullable().optional(),
-    title: boundedText(1_000).nullable().optional(),
+    title: boundedText(MAX_SOURCE_TITLE_LENGTH).nullable().optional(),
     creator: boundedText(300).nullable().optional(),
     publishedAt: z.string().datetime().nullable().optional(),
     durationSeconds: z.number().int().min(0).max(MAX_MEDIA_SECONDS).nullable().optional(),

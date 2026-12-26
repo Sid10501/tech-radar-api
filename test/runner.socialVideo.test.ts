@@ -179,6 +179,27 @@ describe("social-video runner routing", () => {
     expect(result.branchErrors).toEqual({ technology: "tech unavailable" });
   });
 
+  it.each([
+    ["a".repeat(1_000), "more"],
+    ["b".repeat(999), "📈more"],
+    ["c".repeat(999), "e\u0301more"],
+  ])("bounds only the StockBot title at a whole character boundary (case %#)", (prefix, suffix) => {
+    const title = prefix + suffix;
+    const input = {
+      extract: { ...enriched, title },
+      classification: { category: "mixed" as const, confidence: 0.9, reasons: ["signals"] },
+      runId: "long-title",
+      canonicalUrl: "https://www.youtube.com/watch?v=abc",
+      origin: { channel: "telegram" as const },
+      idempotencyKey: "stable-retry-key",
+    };
+    const evidence = buildSocialVideoEvidence(input);
+    expect(evidence.source.title).toBe(prefix);
+    expect(input.extract.title).toBe(title);
+    expect(evidence.idempotencyKey).toBe("stable-retry-key");
+    expect(evidence).toEqual(buildSocialVideoEvidence({ ...input, extract: { ...enriched, title: prefix } }));
+  });
+
   it("builds enriched bounded evidence with a stable idempotency key", () => {
     const evidence = buildSocialVideoEvidence({
       extract: enriched,
