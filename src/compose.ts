@@ -3,6 +3,7 @@ import { photoCapture, measuredCoverage, needsCaptureReview } from "./lib/captur
 import { findingFilename } from "./lib/slug.js";
 import { buildWorkflowAuditBlock, linkedArtifactsForExtract } from "./lib/linkedArtifacts.js";
 import type { ExtractResult } from "./extract.js";
+import type { PublicAlternative } from "./publicDiscovery.js";
 import type { ResearchOutput } from "./agents/research.js";
 import type { ImplementationOutput } from "./agents/implementation.js";
 import { videoReadingText } from './videoReading.js';
@@ -17,6 +18,7 @@ export interface ComposedFinding {
 export function composeFinding(input: {
   extract: ExtractResult;
   research: ResearchOutput;
+  publicAlternatives?: PublicAlternative[];
   implementation: ImplementationOutput;
 }): ComposedFinding {
   const { extract, research, implementation } = input;
@@ -39,7 +41,15 @@ export function composeFinding(input: {
   if (links.length === 0) links.push("- (no links found)");
 
   const overview = [...new Set([research.what.trim(), research.why.trim()])].filter(Boolean).join(" ");
-  const alternatives = research.comparisons.filter((item) => item.trim());
+  // Discovery is editorial context. It never identifies the original tool or
+  // author, adds a source link, or supplies a command to the weekly bot.
+  const related = (input.publicAlternatives ?? []).slice(0, 2);
+  const independent = related.length ? [
+    "## Public alternatives", "",
+    "Radar found these independently. The original post does not establish that the creator used them.", "",
+    ...related.map(item => "- [" + item.name + "](" + item.url + ") — " + item.reason), "",
+  ].join("\n") + "\n" : "";
+  const alternatives = related.length ? [] : research.comparisons.filter((item) => item.trim());
   const comparisons = alternatives.length
     ? ["- How it compares to alternatives:", ...alternatives.map((item) => `  - ${item}`)].join("\n") + "\n"
     : "";
@@ -188,7 +198,7 @@ ${(research.evidence ?? []).map(source => `- [${source.id}](${source.url}) · ${
 
 ${research.kickstarter}
 
-## Fit for ${OWNER_NAME}
+${independent}## Fit for ${OWNER_NAME}
 
 - Target project: ${singleLine(implementation.target_project)}
 - ${singleLine(implementation.fit_for_owner)}

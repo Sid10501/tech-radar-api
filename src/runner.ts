@@ -7,6 +7,7 @@ import { photoCapture, measuredCoverage, needsCaptureReview } from "./lib/captur
 import { extract } from "./extract.js";
 import { runResearch } from "./agents/research.js";
 import { runImplementation } from "./agents/implementation.js";
+import { discoverPublicAlternatives } from "./publicDiscovery.js";
 import { composeFinding } from "./compose.js";
 import { AiMemoryRepo, acquireAiMemoryRepoMutation, archivedChildUrls, setupSshKey } from "./git.js";
 import { childRepo, isGithubChild, inboxUrlKey, parseInboxLine, rowRunId, immediateChildLimit, extractGithubChild } from "./lib/inboxLifecycle.js";
@@ -625,7 +626,11 @@ async function executeRegisteredPipeline(run: Run, opts: RunPipelineOptions): Pr
           : localDir;
         const researchResult = await runResearch(sharedExtract, { memoryDir: implementationMemoryDir, ...(githubChild ? {automaticGithub:true} : {}) });
         const implementationResult = await runImplementation(sharedExtract, researchResult, implementationMemoryDir, githubChild);
-        const composed = composeFinding({ extract: sharedExtract, research: researchResult, implementation: implementationResult });
+        const publicAlternatives = researchResult.identity?.status === "unresolved" &&
+          !researchResult.links.github && !researchResult.links.docs && !researchResult.links.npm
+          ? await discoverPublicAlternatives(sharedExtract).catch(() => [])
+          : [];
+        const composed = composeFinding({ extract: sharedExtract, research: researchResult, implementation: implementationResult, publicAlternatives });
         const write = await activeRepo.writeFindingForSource({ sourceUrl: url, filename: composed.filename, body: composed.body, date: today });
         preservedCoverage = !!write.preservedCoverage;
         if (!preservedCoverage) {

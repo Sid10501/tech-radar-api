@@ -330,3 +330,36 @@ it("does not conflate a claim with its limitation or drop sourced alternatives",
   expect(body.split("## TL;DR")[1].split("## What the post showed")[0]).toContain("It does not measure delay.");
   expect(body).toContain("- How it compares to alternatives:\n  - Valibot\n  - Yup\n  - io-ts\n- GitHub stars:");
 });
+
+it("shows independent options without crediting them to the creator or changing source quality",async()=>{
+  const {composeFinding}=await import("../src/compose.js");
+  const {getPublicFindingDetail,parseFindingMarkdown}=await import("../src/findings.js");
+  const os=await import("node:os");
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"radar-alternative-"));
+  const folder=path.join(dir,"tech-radar","findings");
+  const url="https://github.com/example/other-tool";
+  const input={
+    extract:{...extractFixture, platform:"instagram",url:"https://www.instagram.com/reel/demo/",title:"Video by demo",caption:"Comment SKILLS and I'll DM you the link",transcript:"Find agent skills in a directory",visual_text:null,source_links:[],linked_artifacts:[]},
+    research:{...researchFixture,links:{github:null,docs:null,npm:null},comparisons:[],kickstarter:"Compare the first three results."},
+    implementation:implementationFixture,
+  };
+  try{
+    fs.mkdirSync(folder,{recursive:true});
+    const {filename,body}=composeFinding({...input,publicAlternatives:[{name:"Public guide",url,reason:"A similar workflow."}]});
+    const baseline=parseFindingMarkdown(filename,composeFinding(input).body);
+    const actual=parseFindingMarkdown(filename,body);
+    expect(actual.evidence).toEqual(baseline.evidence);
+    expect(actual.quality).toEqual(baseline.quality);
+    expect(actual.triage).toEqual(baseline.triage);
+    expect(actual.diagnostics.publicArtifactKey).toBeUndefined();
+    expect(actual.evidence.repo).toBe(false);
+    fs.writeFileSync(path.join(folder,filename),body);
+    const detail=getPublicFindingDetail(filename,dir)!;
+    expect(detail.sections.publicAlternatives).toContain(url);
+    expect(detail.sections.kickstarter).not.toContain(url);
+    expect(detail.sections.links).not.toContain(url);
+    expect(detail.markdown).not.toContain("Cross-Tax");
+    fs.writeFileSync(path.join(folder,filename),body.replace("## Fit for", "## Extended capture\n\n## Public alternatives\nprivate text\n\n## Fit for"));
+    expect(getPublicFindingDetail(filename,dir)?.markdown).not.toContain("private text");
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
