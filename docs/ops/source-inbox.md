@@ -12,7 +12,7 @@ For example, a guide about client quotes and another about invoices can suggest 
 
 Use a standalone Google Apps Script owned by the mailbox owner. Radar never needs a Google access token. The Gmail read-only permission covers the whole mailbox. The script limits what it reads by query and exact mailbox checks. Review its source and keep the project private.
 
-1. Pick a small list of exact newsletter mailboxes. Prefer dedicated newsletter senders over addresses that also deliver account or billing notices. Use all actual sending aliases. A single mailbox may send several editions.
+1. List only the exact newsletter addresses you want to include. Prefer dedicated newsletter senders over addresses that also deliver account or billing notices. Each alias needs its own entry. A single mailbox may send several editions.
 2. Set `NEWSLETTER_SENDERS` (comma-separated) and a separate high-entropy `NEWSLETTER_TOKEN` on the API. Generate a random secret of at least 32 printable non-space ASCII characters. Never use the owner password. Restart the API.
 3. In [Google Apps Script](https://script.google.com/home/start), create a standalone project. In Project Settings, show the manifest file. Replace the contents of [Code.gs](../../integrations/newsletters/Code.gs) and [appsscript.json](../../integrations/newsletters/appsscript.json) in the project with the versions from this repository. The manifest enables Gmail API v1. If using a standard Google Cloud project, enable Gmail API in that project as well.
 4. In Script Properties, add `NEWSLETTER_SENDERS`, `NEWSLETTER_TOKEN` and `RADAR_URL` (your own HTTPS service origin, without a path). Keep secrets out of the code. The server allowlist must include the script's senders.
@@ -20,7 +20,9 @@ Use a standalone Google Apps Script owned by the mailbox owner. Radar never need
 6. Run `syncNewsletters` once. Check the private inbox, then add a daily time-driven trigger for that function if the results are useful. For a second mailbox, repeat with a separate private project under that account and its own subset of senders. For a single owner, configure the same dedicated ingestion secret on both.
 7. To stop, remove the trigger and revoke script access. Unset the API token and restart the service to disable all ingestion. Rotate the token in both places if it leaks.
 
-Each sync checks up to 100 candidates from the last seven days, selects up to 50 usable previews and submits batches of 20 or fewer. The script requests no message bodies, recipients, attachments or raw MIME. The POST contains sender, timestamp, subject and short Gmail snippet. It does not mark mail read. Sender matching is a filter, not proof of authorship. Snippets may contain personal prose despite filtering. Radar never follows embedded newsletter links.
+Each sync checks up to 100 candidates from the last seven days. Gmail may include aliases in search results. The script first asks for only the receipt time and From header. It skips missing or ambiguous senders, unlisted aliases and out-of-range messages before requesting a subject or snippet. It checks the sender again before delivery. Radar independently checks the sender against its own list before saving.
+
+The script selects up to 50 usable previews and submits batches of 20 or fewer. It requests no message bodies, recipients, attachments or raw MIME. The POST contains sender, timestamp, subject and short Gmail snippet. It leaves read status unchanged. A matching From address cannot prove authorship. Snippets may contain personal prose despite filtering. Radar never follows embedded newsletter links.
 
 `POST /api/intake/newsletters` uses the dedicated bearer token. HTTP 202 acknowledges the batch without revealing which issues were accepted. Same sender, normalized headline and UTC date count as one issue. Dismissal applies in Radar only. Repeated syncs skip dismissed items until expiry.
 

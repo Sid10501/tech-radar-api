@@ -24,9 +24,9 @@ function reviewPanel(f) {
   const brief = record.brief || null;
   const draft = reviewDraft(f.id);
   const options = ['Try', 'Bookmark', 'Dismiss'].map(value => '<option value="' + value + '"' + (draft.decision === value ? ' selected' : '') + '>' + value + '</option>').join('');
-  const linked = brief ? '<div class="hint">Experiment: ' + escapeHtml(brief.experiment.status) + (brief.experiment.result ? ' · ' + escapeHtml(brief.experiment.result) : '') + ' · <a href="/lab?brief=' + encodeURIComponent(brief.id) + '">Open in Community Lab</a> · <button type="button" class="inline-action" data-review-refresh>Refresh status</button></div>' : '';
+  const linked = brief ? '<div class="hint">Experiment: ' + escapeHtml(brief.experiment.status) + (brief.experiment.result ? ' · ' + escapeHtml(brief.experiment.result) : '') + ' · <a href="/lab?brief=' + encodeURIComponent(brief.id) + '">Open in Radar Lab</a> · <button type="button" class="inline-action" data-review-refresh>Refresh status</button></div>' : '';
   const experiment = draft.decision === 'Try' && (!brief || draft.experimentDirty) ?
-    '<fieldset><legend>Private experiment</legend><p class="hint">' + (brief ? 'Newer text is not in the saved experiment. Open Community Lab to update it.' : 'Enter a real question and success criteria. Creating a draft does not run an experiment or publish it.') + '</p>' +
+    '<fieldset><legend>Private experiment</legend><p class="hint">' + (brief ? 'Newer text is not in the saved experiment. Open Radar Lab to update it.' : 'Enter a real question and success criteria. Creating a draft does not run an experiment or publish it.') + '</p>' +
     '<label>Question<textarea data-review-question required>' + escapeHtml(draft.question) + '</textarea></label><label>Success criteria<textarea data-review-success required>' + escapeHtml(draft.successCriteria) + '</textarea></label>' +
     (brief ? '' : '<button type="button" data-review-create' + (draft.creatingExperiment ? ' disabled' : '') + '>Create private experiment</button>') + '</fieldset>' : '';
   const status = draft.message || (draft.reviewDirty || draft.experimentDirty ? 'Unsaved changes' : review ? 'Saved ' + review.decision + ' · ' + new Date(review.updatedAt).toLocaleString() : 'No saved decision.');

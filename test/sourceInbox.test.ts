@@ -50,6 +50,31 @@ it("disables incomplete configurations and refuses to reuse the owner credential
   expect(sourceConfig({ ...env, X_RESEARCH_MODE: "off" }).xToken).toBe("");
 });
 
+it("enforces exact sender addresses on disk independently of the Gmail filter", () => {
+  const inputs = [
+    "updates@example.org", // local part and domain are listed separately
+    "prefixdigest@example.org",
+    "digest+other@example.org",
+    "digest@example.org.invalid",
+    "digest@news.example.org",
+    "another@example.org",
+  ].map((sender, i) => ({
+    ...entry,
+    sender,
+    subject: "Unlisted issue " + i,
+    summary: "Excluded excerpt",
+  }));
+  expect(
+    fresh().ingest({
+      issues: [...inputs, { ...entry, sender: "DIGEST@EXAMPLE.ORG" }],
+    }),
+  ).toBe(1);
+  expect(fresh().preview().total).toBe(1);
+  const stored = fs.readFileSync(path.join(dir, "sources.json"), "utf8");
+  expect(stored).toContain(entry.subject);
+  expect(stored).not.toMatch(/Unlisted issue|Excluded excerpt/);
+});
+
 it("drops unauthorized, promotional and sensitive rows, removes tracking and limits retention", () => {
   const inbox = fresh();
   const inputs = [
