@@ -1286,7 +1286,9 @@ def sample_video_frames(video_path: Path, out_dir: Path, duration_sec: float | N
     budget = _float_env("OCR_FFMPEG_TIMEOUT_SEC", 30.0, 1.0, 180.0)
     deadline = time.monotonic() + budget
     if known_duration:
-        times = scene_sample_times(video_path, times, interval, duration, min(5.0, budget / 4))
+        # The 56s screen recording took 7–9s to scan on the production CPU.
+        # Leave at least half the original deadline for decoding selected frames.
+        times = scene_sample_times(video_path, times, interval, duration, min(15.0, budget / 2))
     for index, timestamp in enumerate(times, 1):
         frame = frames_dir / f"frame-{index:03d}.png"
         try:
