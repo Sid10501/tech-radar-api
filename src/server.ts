@@ -12,6 +12,7 @@ import { MAX_LOCAL_MEDIA_BYTES } from "./localMedia.js";
 import { handleTelegramUpdate } from "./telegram.js";
 import { DASHBOARD_HTML } from "./dashboard.js";
 import { IdeaAgent, archiveCandidates, ideaMode, planIdea } from "./ideaAgent.js";
+import { labStateDirectory } from "./automationBudget.js";
 import { SourceInbox, sourceConfig } from "./sourceInbox.js";
 import { registerSourceRoutes } from "./sourceRoutes.js";
 import { registerIdeaRoutes } from "./ideaRoutes.js";
@@ -301,7 +302,7 @@ export function buildServer(dependencies: { callbackEvents?: EventReservationSto
     }
   });
 
-  const labDirectory = process.env["LAB_STATE_DIR"]?.trim() || path.join(process.env["RUN_STATE_DIR"] ?? os.tmpdir(), "lab");
+  const labDirectory = labStateDirectory();
   const labStore = dependencies.labStore ?? new LabStore(labDirectory);
   const ideas = dependencies.ideaAgent ?? new IdeaAgent(path.join(labDirectory, "ideas"), ideaMode(),
     process.env["ANTHROPIC_API_KEY"]?.trim() && process.env["AUTH_TOKEN"]?.trim() ? planIdea : undefined,

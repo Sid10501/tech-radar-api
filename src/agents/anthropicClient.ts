@@ -1,3 +1,4 @@
+import { currentBudget } from "../automationBudget.js";
 import type Anthropic from "@anthropic-ai/sdk";
 
 /**
@@ -76,10 +77,17 @@ export async function createMessageWithFallback(
   client: MessageCreator,
   params: Omit<Anthropic.MessageCreateParamsNonStreaming, "model">,
   onFallback?: (info: { from: string; to: string; reason: string }) => void,
+  automaticGithub = false,
 ): Promise<CreateResult> {
+  const create = (model:string) => {
+    const request = { ...params, model, stream:false as const };
+    if (!automaticGithub) return client.create(request);
+    currentBudget().reserveClaude("github", model, request);
+    return client.create(request, {maxRetries:0});
+  };
   const primary = primaryModel();
   try {
-    const message = await client.create({ ...params, model: primary, stream: false });
+    const message = await create(primary);
     return { message, model: primary, usedFallback: false };
   } catch (error) {
     if (isCreditError(error)) throw new ProviderCreditsError(error);
@@ -87,7 +95,7 @@ export async function createMessageWithFallback(
     if (!fallback || fallback === primary || !isFallbackEligible(error)) throw error;
     onFallback?.({ from: primary, to: fallback, reason: describeError(error) });
     try {
-      const message = await client.create({ ...params, model: fallback, stream: false });
+      const message = await create(fallback);
       return { message, model: fallback, usedFallback: true };
     } catch (fallbackError) {
       if (isCreditError(fallbackError)) throw new ProviderCreditsError(fallbackError);

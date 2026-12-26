@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { decodeEntities } from "./displayText.js";
 import { INJECTION_PATTERNS } from "./lib/untrustedContent.js";
+import { currentBudget, BudgetError } from "./automationBudget.js";
 import { searchX, validTopic } from "./xResearch.js";
 
 export const NewsletterBatch = z
@@ -191,7 +192,10 @@ export class SourceInbox {
   constructor(
     private readonly dir: string,
     readonly config: ReturnType<typeof sourceConfig>,
-    private readonly lookup: typeof searchX = searchX,
+    private readonly lookup: typeof searchX = async (...args) => {
+      currentBudget().reserveX();
+      return searchX(...args);
+    },
     private readonly clock = () => Date.now(),
   ) {
     this.file = path.join(dir, "sources.json");
@@ -321,8 +325,13 @@ export class SourceInbox {
     let posts: Awaited<ReturnType<typeof searchX>>;
     try {
       posts = await this.lookup(topic, this.config.xToken, this.config.handles);
-    } catch {
+    } catch (error) {
       const current = this.read();
+      if (error instanceof BudgetError && current.last?.date === date) {
+        delete current.last;
+        this.write(current);
+        return "budget";
+      }
       if (current.last?.date === date) {
         current.last.status = "failed";
         this.write(current);

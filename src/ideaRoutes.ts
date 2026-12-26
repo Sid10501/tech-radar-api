@@ -42,6 +42,7 @@ export function registerIdeaRoutes(
       const result = await agent.run(parsed.data);
       if (result === "ready") return reply.code(201).send({ status: result });
       const failures = {
+        budget: [429, "Draft paused. Check the monthly automation budget and configured model."],
         disabled: [503, "Planning is disabled or the model key is missing."],
         limit: [429, "Today’s attempt has already been used. The next slot opens at midnight UTC."],
         duplicate: [409, "There is already a draft for this idea."],

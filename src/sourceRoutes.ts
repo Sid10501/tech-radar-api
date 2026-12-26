@@ -1,3 +1,4 @@
+import { currentBudget } from "./automationBudget.js";
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -55,7 +56,7 @@ export function registerSourceRoutes(
   };
   app.get("/api/lab/inbox", owner, async (_req, reply) => {
     try {
-      return inbox.preview();
+      return { ...inbox.preview(), budget: currentBudget().summary() };
     } catch {
       return reply
         .code(503)
@@ -92,6 +93,7 @@ export function registerSourceRoutes(
       const status = await inbox.research(input.data.topic);
       if (status === "complete") return { status };
       const errors = {
+        budget: [429, "X paused. Check the monthly automation budget."],
         disabled: [503, "Check X settings before searching."],
         invalid: [400, "Use one to six plain words without search operators."],
         limit: [429, "Today's X request was already used."],
