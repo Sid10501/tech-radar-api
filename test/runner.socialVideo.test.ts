@@ -200,6 +200,70 @@ describe("social-video runner routing", () => {
     expect(evidence).toEqual(buildSocialVideoEvidence({ ...input, extract: { ...enriched, title: prefix } }));
   });
 
+  it.each([true, false])("keeps Unicode transcript chunks intact (timed=%s)", (timed) => {
+    const prefix = "z".repeat(3_999);
+    const transcript = prefix + "📈end";
+    const evidence = buildSocialVideoEvidence({
+      extract: { ...enriched, transcript, visual_text: null,
+        transcript_segments: timed ? [{ start_ms: 200, end_ms: 500, text: transcript }] : undefined },
+      classification: { category: "mixed", confidence: 1, reasons: [] },
+      runId: "unicode", canonicalUrl: enriched.url, origin: { channel: "telegram" },
+    });
+    const segments = evidence.transcript.segments;
+    expect(segments.map(({ text }) => text)).toEqual([prefix, "📈end"]);
+    if (timed) expect(segments.every(s => s.startMs === 200 && s.endMs === 500)).toBe(true);
+    expect(evidence.financeClaims.securities[0].claims.slice(-2).map(c => c.text).join("")).toBe(transcript);
+  });
+
+  it("preserves a long unbroken caption in bounded claims across Unicode boundaries", () => {
+    const prefix = "$SKM " + "x".repeat(3_994);
+    const caption = prefix + "e\u0301" + "y".repeat(3_997) + "📈end";
+    const evidence = buildSocialVideoEvidence({
+      extract: { ...enriched, caption, visual_text: null, transcript: null },
+      classification: { category: "mixed", confidence: 1, reasons: [] },
+      runId: "caption", canonicalUrl: enriched.url, origin: { channel: "telegram" },
+    });
+    const chunks = evidence.financeClaims.securities[0].claims.map(c => c.text);
+    expect(chunks).toEqual([prefix, "e\u0301" + "y".repeat(3_997), "📈end"]);
+    expect(chunks.join("")).toBe(caption);
+  });
+
+  it("retains the start and end of oversized shared captions within the total claim budget", () => {
+    const caption = "$SKM and $NVDA " + "x".repeat(58_000) + " end";
+    const evidence = buildSocialVideoEvidence({
+      extract: { ...enriched, caption, visual_text: null, transcript: null },
+      classification: { category: "mixed", confidence: 1, reasons: [] },
+      runId: "shared", canonicalUrl: enriched.url, origin: { channel: "api" },
+    });
+    const securities = evidence.financeClaims.securities;
+    expect(securities.map(s => s.symbol)).toEqual(["SKM", "NVDA"]);
+    for (const { claims } of securities) {
+      expect(claims[0].text).toMatch(/^\$SKM and \$NVDA/);
+      expect(claims.at(-1)?.text).toMatch(/ end$/);
+    }
+    expect(securities.flatMap(s => s.claims).reduce((n, c) => n + c.text.length, 0)).toBeLessThanOrEqual(100_000);
+  });
+
+  it("keeps Unicode intact at aggregate and per-frame OCR limits", async () => {
+    const prefix = "v".repeat(3_999);
+    const reading = await withVisionFallback({
+      ...enriched, visual_text: null,
+      media_assets: [{ type: "screenshot", source: "video-frame", path: "/tmp/frame.jpg" }],
+    }, async () => ({ text: prefix + "📈end", warning: null }));
+    expect(reading.visual_text).toBe(prefix);
+    expect(reading.extraction_warnings).toContain("vision OCR truncated to 4000 characters");
+    const frames = Array.from({ length: 20 }, () => ({
+      type: "screenshot" as const, source: "video-frame", timestamp_ms: 100, ocr_text: "z".repeat(2_499) + "📈end",
+    }));
+    const evidence = buildSocialVideoEvidence({
+      extract: { ...enriched, visual_text: null, media_assets: frames },
+      classification: { category: "mixed", confidence: 1, reasons: [] },
+      runId: "frames", canonicalUrl: enriched.url, origin: { channel: "telegram" },
+    });
+    expect(evidence.visualTexts).toHaveLength(20);
+    expect(evidence.visualTexts.every(item => item.text === "z".repeat(2_499) && item.timestampMs === 100)).toBe(true);
+  });
+
   it("builds enriched bounded evidence with a stable idempotency key", () => {
     const evidence = buildSocialVideoEvidence({
       extract: enriched,

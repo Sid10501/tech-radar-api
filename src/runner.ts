@@ -14,7 +14,7 @@ import { childRepo, isGithubChild, inboxUrlKey, parseInboxLine, rowRunId, immedi
 import type { AiMemoryRepoOptions, InboxRow } from "./git.js";
 import { enrichLinksFromExtract } from "./linkEnrichment.js";
 import { extractTextWithVision } from "./visionOcr.js";
-import { visualEvidence } from "./videoEvidence.js";
+import { evidencePrefix, splitEvidenceText, visualEvidence } from "./videoEvidence.js";
 import { hasVideoFrames, withVideoReading, videoReadingText, type VideoReadingResult } from './videoReading.js';
 import type { ExtractResult } from "./extract.js";
 import { childArtifactInboxRows } from "./lib/linkedArtifactIntake.js";
@@ -323,7 +323,7 @@ export async function withVisionFallback(
   if (!vision.text) {
     return warnings.length ? { ...extractResult, extraction_warnings: warnings } : extractResult;
   }
-  const boundedVisionText = vision.text.trim().slice(0, 4_000);
+  const boundedVisionText = evidencePrefix(vision.text.trim(), 4_000);
   if (vision.text.trim().length > boundedVisionText.length) warnings.push("vision OCR truncated to 4000 characters");
   return {
     ...extractResult,
@@ -883,8 +883,7 @@ export async function routeEnrichedExtract(
 
 function boundedSourceTitle(title: string | null | undefined): string | undefined {
   if (title == null || title.length <= MAX_SOURCE_TITLE_LENGTH) return title ?? undefined;
-  const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(title);
-  const prefix = title.slice(0, graphemes.containing(MAX_SOURCE_TITLE_LENGTH)!.index);
+  const prefix = evidencePrefix(title, MAX_SOURCE_TITLE_LENGTH);
   return prefix.trim() ? prefix : undefined;
 }
 
@@ -918,6 +917,18 @@ export function buildSocialVideoEvidence(input: {
     visualText: input.extract.visual_text ?? undefined,
     corroboratingText: [input.extract.caption, transcriptText].filter(Boolean).join("\n"),
   }).slice(0, 10);
+  const claimGroups = securities.map((security) => {
+    const matching = sources.filter((source) => securities.length === 1 || sourceMatchesSecurity(source.text, security));
+    const chunks = matching.flatMap((source) => splitEvidenceText(source.text).map((text) => ({ ...source, text })));
+    return sampleEvenly(chunks, 100);
+  });
+  // A single caption can count toward the aggregate limit for several securities.
+  let claims = claimGroups;
+  let limit = 100;
+  while (limit > 2 && claims.flat().reduce((n, claim) => n + claim.text.length, 0) > 100_000) {
+    limit -= 1;
+    claims = claimGroups.map((group) => sampleEvenly(group, limit));
+  }
   const publishedAt = normalizePublishedAt(input.extract.upload_date);
   const uploaded = new URL(input.canonicalUrl).hostname === "uploads.invalid";
   const contractUrl = uploaded ? `https://internal.invalid/tech-radar-upload/${encodeURIComponent(input.runId)}` : input.extract.url;
@@ -944,9 +955,9 @@ export function buildSocialVideoEvidence(input: {
     visualTexts: visualEvidence(input.extract),
     extraction: { methods: [...methods], warnings: input.extract.extraction_warnings ?? [] },
     financeClaims: {
-      securities: securities.map((security) => ({
+      securities: securities.map((security, index) => ({
         ...security,
-        claims: sampleEvenly(sources.filter((source) => securities.length === 1 || sourceMatchesSecurity(source.text, security)), 100).map((source) => ({
+        claims: claims[index].map((source) => ({
           text: source.text,
           confidence: 0.5,
           ...(source.startMs !== undefined && source.endMs !== undefined ? { startMs: source.startMs, endMs: source.endMs } : {}),
@@ -957,10 +968,7 @@ export function buildSocialVideoEvidence(input: {
 }
 
 function buildUntimedTranscriptSegments(text: string, durationMs: number): Array<{ startMs: number; endMs: number; text: string }> {
-  const chunks: string[] = [];
-  for (const block of splitClaimBlocks(text)) {
-    for (let offset = 0; offset < block.length; offset += 4_000) chunks.push(block.slice(offset, offset + 4_000));
-  }
+  const chunks = splitClaimBlocks(text).flatMap(splitEvidenceText);
   return chunks.map((chunk, index) => ({
     startMs: Math.round(durationMs * index / Math.max(1, chunks.length)),
     endMs: Math.round(durationMs * (index + 1) / Math.max(1, chunks.length)),
@@ -970,8 +978,7 @@ function buildUntimedTranscriptSegments(text: string, durationMs: number): Array
 
 function boundTranscriptSegments(values: Array<{ startMs: number; endMs: number; text: string }>): Array<{ startMs: number; endMs: number; text: string }> {
   let retained = sampleEvenly(values.flatMap((segment) => {
-    const text = segment.text.trim();
-    return Array.from({ length: Math.ceil(text.length / 4_000) }, (_, index) => ({ ...segment, text: text.slice(index * 4_000, (index + 1) * 4_000) })).filter((item) => item.text);
+    return splitEvidenceText(segment.text.trim()).map((text) => ({ ...segment, text }));
   }), 3_600);
   while (retained.reduce((total, segment) => total + segment.text.length, 0) > 120_000 && retained.length > 1) {
     retained = sampleEvenly(retained, Math.ceil(retained.length / 2));
