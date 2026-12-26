@@ -364,6 +364,21 @@ def test_screen_anchor_keeps_scrolling_coverage_without_distinct_shots():
     assert extract_post._screen_anchor(samples, 4, 8, 6) == 6
 
 
+def test_scan_can_finish_on_production_cpu_and_reserves_half_for_seeking(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    clip = tmp_path / "clip.mp4"
+    clip.touch()
+    scan = Mock(return_value=[])
+    monkeypatch.setattr(extract_post.shutil, "which", lambda name: name)
+    monkeypatch.setattr(extract_post, "probe_video_duration", lambda path: 56.17)
+    monkeypatch.setattr(extract_post, "scene_sample_times", scan)
+    for budget, expected in [(30, 15), (8, 4), (120, 15)]:
+        monkeypatch.setenv("OCR_FFMPEG_TIMEOUT_SEC", str(budget))
+        extract_post.sample_video_frames(clip, tmp_path)
+        assert scan.call_args.args[-1] == expected
+
+
 def test_screen_scan_falls_back_for_timeout_incomplete_data_and_long_video(monkeypatch):
     from subprocess import TimeoutExpired
     from types import SimpleNamespace

@@ -223,7 +223,7 @@ OCR samples remain bounded by `OCR_MAX_FRAMES` and cover the video's duration.
 For clips up to 120 seconds, Radar scans small thumbnails for scene changes and
 sustained fine detail above the lower captions. Within each time segment it can
 favor an opening screen, avoid a transition or select a clearer shot of text.
-The scan takes at most five seconds or one quarter of `OCR_FFMPEG_TIMEOUT_SEC`,
+The scan takes at most 15 seconds or half of `OCR_FFMPEG_TIMEOUT_SEC`,
 whichever is smaller. Longer clips and failed scans use uniform sampling.
 Timestamps come from decoded frames.
 
