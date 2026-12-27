@@ -169,3 +169,21 @@ it.each(["App.tsx Publish", "src/components/Button.tsx:42", "38C / $V / 8A work 
     expect((await classifySocialVideo({ ...extract, caption: "GitHub API " + real }, "auto", vi.fn())).category).toBe("mixed");
   }
 });
+
+describe("routing without provider access", () => {
+  it.each([
+    ["Top three stocks to watch this Wednesday. Their earnings are due.", "finance"],
+    ["Google Antigravity skills for app testing", "technology"],
+    ["Antigravity skills for developers. Stocks to watch ahead of earnings", "mixed"],
+  ])("recognizes %s", async (caption, category) => {
+    const fallback = vi.fn(async () => ({ category: "needs_review" as const, confidence: 0, reasons: [] }));
+    expect((await classifySocialVideo({ ...baseExtract, caption }, "auto", fallback)).category).toBe(category);
+    expect(fallback).not.toHaveBeenCalled();
+  });
+  it("keeps unsupported claims on the fallback path", async () => {
+    const fallback = vi.fn(async () => ({ category: "other" as const, confidence: 1, reasons: [] }));
+    for (const caption of ["Watch the Antigravity film", "Stocks to watch", "How to edit stock footage and share earnings"]) {
+      expect((await classifySocialVideo({ ...baseExtract, caption }, "auto", fallback)).category).toBe("other");
+    }
+  });
+});

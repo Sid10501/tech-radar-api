@@ -944,3 +944,35 @@ describe("spoken issuer names in financial OCR", () => {
     expect(mentions("Akamai Technologies Inc\nNASDAQ: AKAM", "Akamai")).toHaveLength(1);
   });
 });
+
+describe("spoken earnings watchlists", () => {
+  function parse(caption: string) {
+    const transcript = "Stocks to watch before earnings. First stock's Robinhood, reporting this week. Second stock is Microsoft. Their stock to watch out for is Qualcomm.";
+    return buildSocialVideoEvidence({
+      extract: { ...enriched, title: "Watchlist", caption, transcript, visual_text: "QCOMM", hashtags: [] },
+      runId: "watchlist", canonicalUrl: enriched.url, origin: { channel: "telegram" },
+      classification: { category: "finance", confidence: 1, reasons: ["watchlist"] },
+    }).financeClaims.securities;
+  }
+  it("preserves corroborated names in order without assigning OCR symbols or pronouns", () => {
+    const rows = parse("#microsoft #robinhood #qualcomm #earnings #their #random");
+    expect(rows.map(s => s.companyName)).toEqual(["Robinhood", "Microsoft", "Qualcomm"]);
+    for (const row of rows) {
+      expect(row.symbol).toBeUndefined();
+      expect(row.claims.some(c => c.startMs !== undefined && c.text.includes(row.companyName!))).toBe(true);
+    }
+  });
+  it("requires a matching caption tag before using a spoken shorthand name", () => {
+    expect(parse("#microsoft #earnings #random").map(s => s.companyName)).toEqual(["Microsoft"]);
+  });
+});
+
+it("keeps ordinal words in real multiword issuer names", () => {
+  const evidence = buildSocialVideoEvidence({
+    extract: { ...enriched, title: "Watchlist", caption: "First Solar stock rose.", transcript: null,
+      transcript_source: null, visual_text: null, hashtags: [] },
+    runId: "issuer", canonicalUrl: enriched.url, origin: { channel: "telegram" },
+    classification: { category: "finance", confidence: 1, reasons: [] },
+  });
+  expect(evidence.financeClaims.securities[0].companyName).toBe("First Solar");
+});

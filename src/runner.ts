@@ -22,6 +22,7 @@ import {
   canonicalizeSocialUrl,
   classifySocialVideo,
   marketSignalText,
+  isEarningsWatchlist,
   type SocialVideoClassification,
   type SocialVideoIntent,
   type SocialVideoModelClassifier,
@@ -1065,7 +1066,7 @@ function extractSecurityMentions(rawSources: Array<{ text: string }>, context: {
       const after = source.text.slice(index + match[0].length);
       const adjacentSymbol = /(?:\$[A-Z][A-Z0-9.-]{0,9}|(?:NASDAQ|NYSE|TSX|ASX|LSE)\s*:\s*[A-Z][A-Z0-9.-]{0,9})\s*$/.test(before)
         || /^\s*(?:\(\s*[A-Z][A-Z0-9.-]{0,9}\s*\)|(?:[-–—]\s*)?\$[A-Z][A-Z0-9.-]{0,9}\b|(?:NASDAQ|NYSE|TSX|ASX|LSE)\s*:\s*[A-Z][A-Z0-9.-]{0,9}\b)/.test(after);
-      if (adjacentSymbol || /^(?:This|The|A|An|Company)\b/i.test(companyName) || resolvedNames.has(normalized)) continue;
+      if (adjacentSymbol || /^(?:This|The|A|An|Company)\b/i.test(companyName) || /^(?:Their|Its|Our|Your|My|His|Her|First|Second|Third|Fourth|Fifth|Next|Last|Final|Another|Each)$/i.test(companyName) || resolvedNames.has(normalized)) continue;
       named.set(normalized, { companyName, assetType, confidence: 0.3 });
     }
   }
@@ -1085,6 +1086,21 @@ function extractSecurityMentions(rawSources: Array<{ text: string }>, context: {
       if (/^(?:\$|(?:NASDAQ|NYSE|TSX|ASX|LSE)\s*:\s*)[A-Z][A-Z0-9.-]{0,9}$/.test(lines[index + 1] ?? "")) continue;
       known.add(first);
       named.set(normalizeSecurityName(companyName), { companyName, assetType: "stock", confidence: 0.3 });
+    }
+  }
+  // A spoken slot and a matching caption tag can nominate an issuer for
+  // review. Never promote OCR or infer a ticker from a brand name.
+  if (bySymbol.size === 0 && context.speech && context.caption &&
+      (context.category === "finance" || context.category === "mixed") &&
+      isEarningsWatchlist(context.speech)) {
+    const tags = new Set([...context.caption.matchAll(/(?:^|\s)#([A-Za-z]{4,30})\b/g)].map(m => m[1].toLowerCase()));
+    const slots = /\b[Ss]tock(?:['’]s|(?: to watch(?: out for)?)? is)\s+([A-Z][A-Za-z]{3,29})\b/g;
+    for (const match of context.speech.matchAll(slots)) {
+      const companyName = match[1];
+      const key = companyName.toLowerCase();
+      if (!tags.has(key) || /^(?:earnings|stocks?|their|this|next|watch|today|tomorrow|bullish|bearish|trading|investing|finance|market|growth|price|revenue|investment|dividend|down)$/i.test(key)) continue;
+      if (named.size >= 10 || [...named.keys()].some(n => n.split(" ")[0] === key)) continue;
+      named.set(key, { companyName, assetType: "stock", confidence: 0.3 });
     }
   }
   if (bySymbol.size === 0 && named.size === 0 && (!software || marketContext) && /\b(?:stock|shares?|security|company|investment)\b/i.test(text)) {

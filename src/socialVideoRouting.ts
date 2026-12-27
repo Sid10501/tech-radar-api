@@ -22,12 +22,17 @@ export function marketSignalText(text: string): string {
 }
 
 const CASHTAG = /\$[A-Z]{1,6}\b/;
+export function isEarningsWatchlist(text: string): boolean {
+  return /\bstocks? to watch(?: out for)?\b/i.test(text) && /\bearnings\b/i.test(text);
+}
+
 const FINANCE_SIGNALS = [
   CASHTAG,
   /\b(?:stock|shares?|ticker|earnings|price target|dividend|market cap|bullish|bearish|buy|sell|portfolio|ETF)\b/i,
   /\b(?:NYSE|NASDAQ|TSX|ASX|LSE)\b/i,
 ];
 const TECHNOLOGY_SIGNALS = [
+  /\b(?:Google\s+)?Antigravity\s+(?:agent\s+)?skills?\b/i,
   /\b(?:github|open[- ]source|SDK|API|framework|repository|developer tool|software|library|package|npm|python|typescript)\b/i,
 ];
 
@@ -86,7 +91,7 @@ export async function classifySocialVideo(
   const financeText = technology && !CASHTAG.test(combined) ? withoutIncidentalFinancePhrases(combined) : combined;
   const finance = FINANCE_SIGNALS.reduce((score, signal) => score + Number(signal.test(financeText)), 0);
   if (finance > 0 && technology > 0) return { category: "mixed", confidence: 0.9, reasons: ["deterministic finance and technology signals"] };
-  if (finance >= 2) return { category: "finance", confidence: 0.9, reasons: ["deterministic finance signals"] };
+  if (finance >= 2 || isEarningsWatchlist(financeText)) return { category: "finance", confidence: 0.9, reasons: ["deterministic finance signals"] };
   if (technology >= 1) return { category: "technology", confidence: 0.9, reasons: ["deterministic technology signals"] };
   return fallback(extract);
 }
