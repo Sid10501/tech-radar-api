@@ -1060,6 +1060,9 @@ function extractSecurityMentions(rawSources: Array<{ text: string }>, context: {
     ];
     for (const { match, assetType } of mentions) {
       const companyName = match[1].trim();
+      // "NASDAQ: AAPL stock" and "NASDAQ: QQQ ETF" also match the name patterns.
+      // Only suppress an exact ticker already identified independently.
+      if (bySymbol.has(companyName.replace(/\s+ETF$/, ""))) continue;
       const normalized = normalizeSecurityName(companyName);
       const index = match.index ?? 0;
       const before = source.text.slice(0, index);

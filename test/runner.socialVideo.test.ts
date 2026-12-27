@@ -537,6 +537,32 @@ describe("social-video runner routing", () => {
     expect(evidence.financeClaims.securities.filter((security) => security.companyName).every((security) => security.symbol === undefined)).toBe(true);
   });
 
+  it.each([
+    ["NASDAQ: AAPL stock earnings", "AAPL", "NASDAQ", "stock"],
+    ["NYSE: BRK.B shares rose", "BRK.B", "NYSE", "stock"],
+    ["NASDAQ: QQQ ETF gained", "QQQ", "NASDAQ", "etf"],
+  ])("does not submit a ticker as a second unresolved issuer in %s", (caption, symbol, exchange, assetType) => {
+    const evidence = buildSocialVideoEvidence({
+      extract: { ...enriched, caption, transcript: caption, visual_text: null },
+      classification: { category: "finance", confidence: 1, reasons: [] },
+      runId: "ticker-overlap", canonicalUrl: enriched.url, origin: { channel: "telegram" },
+    });
+    expect(evidence.financeClaims.securities).toMatchObject([{
+      symbol, exchange, assetType, claims: [{ text: caption }, { text: caption, startMs: 0 }],
+    }]);
+  });
+
+  it("retains distinct names and unconfirmed uppercase mentions for owner review", () => {
+    const evidence = buildSocialVideoEvidence({
+      extract: { ...enriched, caption: "NASDAQ: AAPL stock earnings. IBM shares fell. AAPL Capital stock rose.", transcript: null, visual_text: null },
+      classification: { category: "finance", confidence: 1, reasons: [] },
+      runId: "ticker-and-names", canonicalUrl: enriched.url, origin: { channel: "telegram" },
+    });
+    expect(evidence.financeClaims.securities).toMatchObject([
+      { symbol: "AAPL" }, { companyName: "IBM" }, { companyName: "AAPL Capital" },
+    ]);
+  });
+
   it("dedupes a named stock that directly accompanies its symbol", () => {
     const evidence = buildSocialVideoEvidence({ extract: { ...enriched, caption: "$AAPL Apple stock rose.", transcript: null, visual_text: null }, classification: { category: "finance", confidence: 1, reasons: [] }, runId: "overlap", canonicalUrl: "https://www.youtube.com/watch?v=abc", origin: { channel: "api" } });
     expect(evidence.financeClaims.securities).toHaveLength(1);
