@@ -1,3 +1,4 @@
+import type { projectResearch } from "./projectResearch.js";
 import { currentBudget } from "./automationBudget.js";
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -17,6 +18,7 @@ export function registerSourceRoutes(
   inbox: SourceInbox,
   dir: string,
   authorized: (req: FastifyRequest) => boolean,
+  research?: () => Promise<ReturnType<typeof projectResearch>>,
 ) {
   app.post(
     "/api/intake/newsletters",
@@ -71,11 +73,21 @@ export function registerSourceRoutes(
           return { ...item, url };
         })
       }));
-      return { ...preview, groups, budget: currentBudget().summary() };
+      return { ...preview, groups, researchEnabled: !!research, budget: currentBudget().summary() };
     } catch {
       return reply
         .code(503)
         .send({ error: "Could not open the private inbox." });
+    }
+  });
+  // Keep the reader available if the memory checkout is slow or offline.
+  app.get("/api/lab/inbox/research", owner, async (_req, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    if (!research) return { status: "off", suggestions: [] };
+    try {
+      return await research();
+    } catch {
+      return reply.code(503).send({ error: "Project matches are unavailable. Check the memory checkout." });
     }
   });
   app.post("/api/lab/inbox/dismiss", owner, async (req, reply) => {
