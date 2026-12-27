@@ -1,6 +1,30 @@
 import type { ExtractResult } from "./extract.js";
 import type { SocialVideoEvidenceV1 } from "./schemas/socialVideoEvidence.js";
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export function evidencePrefix(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const end = graphemes.segment(text).containing(limit)!.index;
+  return text.slice(0, end);
+}
+
+export function splitEvidenceText(text: string): string[] {
+  if (text.length <= 4_000) return text.trim() ? [text] : [];
+  const segments = graphemes.segment(text);
+  const chunks: string[] = [];
+  for (let start = 0; start < text.length;) {
+    const limit = start + 4_000;
+    let end = segments.containing(limit)?.index ?? text.length;
+    // A single combining sequence may exceed the field cap. Keep whole code points in that case.
+    if (end <= start) end = /[\uD800-\uDBFF]/.test(text[limit - 1]) ? limit - 1 : limit;
+    const chunk = text.slice(start, end);
+    if (chunk.trim()) chunks.push(chunk);
+    start = end;
+  }
+  return chunks;
+}
+
 /** Retain frame attribution without leaking paths or assigning times to aggregate vision text. */
 export function visualEvidence(extract: ExtractResult): SocialVideoEvidenceV1["visualTexts"] {
   const frames = (extract.media_assets ?? []).filter((asset) => asset.type === "screenshot" && asset.source === "video-frame" && asset.ocr_text?.trim()).slice(0, 20);
@@ -20,7 +44,7 @@ export function visualEvidence(extract: ExtractResult): SocialVideoEvidenceV1["v
   // Divide the fixed aggregate budget across observations so late frames survive.
   const allowance = Math.min(4_000, Math.floor(50_000 / Math.max(1, candidates.length)));
   for (const item of candidates) {
-    const text = item.text.slice(0, allowance).trim();
+    const text = evidencePrefix(item.text, allowance).trim();
     if (text) result.push({ ...item, text });
   }
   return result;

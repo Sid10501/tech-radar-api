@@ -148,6 +148,15 @@ describe("social-video runner routing", () => {
     expect(stockBotCompletionNotification({ ...({ status: "needs_review", results: [], error: null } as any) }, "https://stocks.example/review/1"))
       .toBe("⚠️ *Stock analysis needs review — action required*\nNo result details\nhttps://stocks.example/review/1");
   });
+  it("skips the StockBot handoff for a stock footage tool while preserving the original extract", async () => {
+    const extract = { ...enriched, title: "Open source video software", caption: "Share this with a developer",
+      transcript: "The Python script finds stock footage.", visual_text: null, hashtags: [] };
+    const finance = vi.fn();
+    const result = await routeEnrichedExtract(extract, "auto", { technology: async source => source.caption, finance });
+    expect(result.technology).toBe("Share this with a developer");
+    expect(finance).not.toHaveBeenCalled();
+  });
+
   it("runs mixed extraction through technology and finance handlers exactly once", async () => {
     const technology = vi.fn(async () => "finding.md");
     const finance = vi.fn(async () => ({ analysisId: "analysis-1", status: "pending", deduplicated: false }));
@@ -177,6 +186,91 @@ describe("social-video runner routing", () => {
     expect(finance).toHaveBeenCalledOnce();
     expect(result.finance?.analysisId).toBe("analysis-3");
     expect(result.branchErrors).toEqual({ technology: "tech unavailable" });
+  });
+
+  it.each([
+    ["a".repeat(1_000), "more"],
+    ["b".repeat(999), "📈more"],
+    ["c".repeat(999), "e\u0301more"],
+  ])("bounds only the StockBot title at a whole character boundary (case %#)", (prefix, suffix) => {
+    const title = prefix + suffix;
+    const input = {
+      extract: { ...enriched, title },
+      classification: { category: "mixed" as const, confidence: 0.9, reasons: ["signals"] },
+      runId: "long-title",
+      canonicalUrl: "https://www.youtube.com/watch?v=abc",
+      origin: { channel: "telegram" as const },
+      idempotencyKey: "stable-retry-key",
+    };
+    const evidence = buildSocialVideoEvidence(input);
+    expect(evidence.source.title).toBe(prefix);
+    expect(input.extract.title).toBe(title);
+    expect(evidence.idempotencyKey).toBe("stable-retry-key");
+    expect(evidence).toEqual(buildSocialVideoEvidence({ ...input, extract: { ...enriched, title: prefix } }));
+  });
+
+  it.each([true, false])("keeps Unicode transcript chunks intact (timed=%s)", (timed) => {
+    const prefix = "z".repeat(3_999);
+    const transcript = prefix + "📈end";
+    const evidence = buildSocialVideoEvidence({
+      extract: { ...enriched, transcript, visual_text: null,
+        transcript_segments: timed ? [{ start_ms: 200, end_ms: 500, text: transcript }] : undefined },
+      classification: { category: "mixed", confidence: 1, reasons: [] },
+      runId: "unicode", canonicalUrl: enriched.url, origin: { channel: "telegram" },
+    });
+    const segments = evidence.transcript.segments;
+    expect(segments.map(({ text }) => text)).toEqual([prefix, "📈end"]);
+    if (timed) expect(segments.every(s => s.startMs === 200 && s.endMs === 500)).toBe(true);
+    expect(evidence.financeClaims.securities[0].claims.slice(-2).map(c => c.text).join("")).toBe(transcript);
+  });
+
+  it("preserves a long unbroken caption in bounded claims across Unicode boundaries", () => {
+    const prefix = "$SKM " + "x".repeat(3_994);
+    const caption = prefix + "e\u0301" + "y".repeat(3_997) + "📈end";
+    const evidence = buildSocialVideoEvidence({
+      extract: { ...enriched, caption, visual_text: null, transcript: null },
+      classification: { category: "mixed", confidence: 1, reasons: [] },
+      runId: "caption", canonicalUrl: enriched.url, origin: { channel: "telegram" },
+    });
+    const chunks = evidence.financeClaims.securities[0].claims.map(c => c.text);
+    expect(chunks).toEqual([prefix, "e\u0301" + "y".repeat(3_997), "📈end"]);
+    expect(chunks.join("")).toBe(caption);
+  });
+
+  it("retains the start and end of oversized shared captions within the total claim budget", () => {
+    const caption = "$SKM and $NVDA " + "x".repeat(58_000) + " end";
+    const evidence = buildSocialVideoEvidence({
+      extract: { ...enriched, caption, visual_text: null, transcript: null },
+      classification: { category: "mixed", confidence: 1, reasons: [] },
+      runId: "shared", canonicalUrl: enriched.url, origin: { channel: "api" },
+    });
+    const securities = evidence.financeClaims.securities;
+    expect(securities.map(s => s.symbol)).toEqual(["SKM", "NVDA"]);
+    for (const { claims } of securities) {
+      expect(claims[0].text).toMatch(/^\$SKM and \$NVDA/);
+      expect(claims.at(-1)?.text).toMatch(/ end$/);
+    }
+    expect(securities.flatMap(s => s.claims).reduce((n, c) => n + c.text.length, 0)).toBeLessThanOrEqual(100_000);
+  });
+
+  it("keeps Unicode intact at aggregate and per-frame OCR limits", async () => {
+    const prefix = "v".repeat(3_999);
+    const reading = await withVisionFallback({
+      ...enriched, visual_text: null,
+      media_assets: [{ type: "screenshot", source: "video-frame", path: "/tmp/frame.jpg" }],
+    }, async () => ({ text: prefix + "📈end", warning: null }));
+    expect(reading.visual_text).toBe(prefix);
+    expect(reading.extraction_warnings).toContain("vision OCR truncated to 4000 characters");
+    const frames = Array.from({ length: 20 }, () => ({
+      type: "screenshot" as const, source: "video-frame", timestamp_ms: 100, ocr_text: "z".repeat(2_499) + "📈end",
+    }));
+    const evidence = buildSocialVideoEvidence({
+      extract: { ...enriched, visual_text: null, media_assets: frames },
+      classification: { category: "mixed", confidence: 1, reasons: [] },
+      runId: "frames", canonicalUrl: enriched.url, origin: { channel: "telegram" },
+    });
+    expect(evidence.visualTexts).toHaveLength(20);
+    expect(evidence.visualTexts.every(item => item.text === "z".repeat(2_499) && item.timestampMs === 100)).toBe(true);
   });
 
   it("builds enriched bounded evidence with a stable idempotency key", () => {
@@ -757,5 +851,96 @@ describe("run registration and recovery", () => {
       expect(enqueued).toContain("new-run");
       expect(JSON.parse(fs.readFileSync(path.join(stateDir, "old-run.json"), "utf8"))).not.toHaveProperty("mediaPath");
     } finally { delete process.env["RUN_STATE_DIR"]; delete process.env["MEDIA_UPLOAD_DIR"]; fs.rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+it("ignores a misread copy paste shortcut while preserving a separate Visa reference", () => {
+  const visual_text = "38C / $V / 8A work inside Windows apps";
+  for (const caption of ["GitHub", "GitHub NYSE: V"]) {
+    const evidence = buildSocialVideoEvidence({
+      extract: { ...enriched, visual_text, caption, transcript: null, hashtags: [] },
+      classification: { category: "mixed", confidence: 0.9, reasons: ["test"] },
+      runId: "ocr-shortcut", canonicalUrl: "https://example.com/shortcut", origin: {channel:"api"},
+    });
+    const matches = evidence.financeClaims.securities.filter(s => s.symbol === "V");
+    expect(matches.map(s => s.exchange)).toEqual(caption === "GitHub" ? [] : ["NYSE"]);
+    expect(evidence.visualTexts[0]?.text).toBe(visual_text);
+  }
+});
+
+describe("software clip security mentions", () => {
+  function evidence(caption: string, visual_text: string | null = null) {
+    return buildSocialVideoEvidence({
+      extract: { ...enriched, title: "Software demo", caption, transcript: null, visual_text, hashtags: [] },
+      classification: { category: "mixed", confidence: 0.9, reasons: ["test"] },
+      runId: "software", canonicalUrl: "https://example.com/software", origin: { channel: "api" },
+    });
+  }
+
+  it.each([
+    "GitHub security settings for your company",
+    "Python script for stock footage and stock images",
+    "Security software: engineer shares modern security tips",
+    "Share this with your company’s software team",
+  ])("does not manufacture an unnamed security for %s", caption => {
+    expect(evidence(caption).financeClaims.securities).toEqual([]);
+  });
+
+  it("keeps keyboard OCR intact without treating find and paste as cashtags", () => {
+    const keys = "Ctrl + $F to find\nCmd+$V to paste\n⌘$F\n⌘$V\nPress $F to find. Paste with Ctrl $V.";
+    const result = evidence("GitHub keyboard shortcuts", keys);
+    expect(result.financeClaims.securities).toEqual([]);
+    expect(result.visualTexts[0]?.text).toBe(keys);
+  });
+
+  it("keeps explicit symbols, company names and genuine unnamed stock mentions in software clips", () => {
+    const result = evidence("GitHub security settings. NYSE: F and $V", "Ctrl + $F and Cmd+$V");
+    expect(result.financeClaims.securities).toEqual(expect.arrayContaining([
+      expect.objectContaining({ symbol: "F", exchange: "NYSE" }), expect.objectContaining({ symbol: "V" }),
+    ]));
+    expect(evidence("Software demos. Apple stock rose.").financeClaims.securities).toMatchObject([{ companyName: "Apple" }]);
+    expect(evidence("This software company stock could rally").financeClaims.securities).toMatchObject([{ confidence: 0.2 }]);
+    expect(evidence("A software company announced earnings").financeClaims.securities).toMatchObject([{ confidence: 0.2 }]);
+    expect(evidence("GitHub $STOCK footage").financeClaims.securities).toMatchObject([{ symbol: "STOCK" }]);
+    expect(evidence("GitHub $SHARE this with developers").financeClaims.securities).toMatchObject([{ symbol: "SHARE" }]);
+    expect(evidence("This company could rally").financeClaims.securities).toMatchObject([{ confidence: 0.2 }]);
+  });
+});
+
+describe("spoken issuer names in financial OCR", () => {
+  function mentions(visual_text: string, transcript: string, caption = "", category: "mixed" | "finance" | "technology" = "finance") {
+    return buildSocialVideoEvidence({
+      extract: { ...enriched, visual_text, transcript, caption, hashtags: [] },
+      classification: { category, confidence: 0.9, reasons: ["test"] },
+      runId: "issuer-lines", canonicalUrl: "https://example.com/issuers", origin: { channel: "api" },
+    }).financeClaims.securities;
+  }
+
+  it("adds corroborated issuers for review without guessing tickers or duplicating SKM", () => {
+    const result = mentions("Riot Platforms Inc\nAkamai Technologies Inc\nSK Telecom Co Ltd\nNYSE: SKM",
+      "Riot has exposure. Akamai has exposure. SK Telecom, SKM", "", "mixed");
+    expect(result).toHaveLength(3);
+    expect(result[0]).toMatchObject({ symbol: "SKM", exchange: "NYSE" });
+    expect(result.slice(1).map(row => row.companyName)).toEqual(["Riot Platforms Inc", "Akamai Technologies Inc"]);
+    for (const issuer of result.slice(1)) {
+      expect(issuer.symbol).toBeUndefined();
+      expect(issuer.exchange).toBeUndefined();
+      expect(issuer.claims.some(claim => claim.text === issuer.companyName)).toBe(true);
+    }
+  });
+
+  it("requires speech, a full standalone issuer line and a finance context", () => {
+    expect(mentions("Riot Platforms Inc", "no mention", "Riot")).toEqual([]);
+    expect(mentions("Riot Platforms Inc", "Rioting")).toEqual([]);
+    expect(mentions("Riot Platforms Inc", "Riot demo", "", "technology")).toEqual([]);
+    expect(mentions("Riot Platforms Inc", "Riot demo", "", "mixed")).toEqual([]);
+    expect(mentions("See Riot Platforms Inc today\nAkamai Technologies", "Riot and Akamai")).toEqual([]);
+  });
+
+  it("deduplicates repeated names, existing names, explicit cashtags and adjacent exchange labels", () => {
+    expect(mentions("Riot Platforms Inc\nRiot Platforms Inc.", "riot")).toHaveLength(1);
+    expect(mentions("Riot Platforms Inc", "Riot stock")).toHaveLength(1);
+    expect(mentions("Riot Platforms Inc", "Riot", "$RIOT")).toHaveLength(1);
+    expect(mentions("Akamai Technologies Inc\nNASDAQ: AKAM", "Akamai")).toHaveLength(1);
   });
 });
