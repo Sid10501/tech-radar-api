@@ -678,7 +678,7 @@ async function executeRegisteredPipeline(run: Run, opts: RunPipelineOptions): Pr
             original.financeHandoffCompleted = true;
             const originalTerminalStatus = stockBotTerminalRunStatus(submission);
             if (originalTerminalStatus) {
-              original.status = originalTerminalStatus;
+              original.status = originalTerminalStatus === "processed" ? completedFinanceStatus(original) : originalTerminalStatus;
               original.finishedAt = new Date().toISOString();
             } else if (!["processed", "partial", "failed", "skipped", "needs_review"].includes(original.status)) {
               original.status = "downstream_pending";
@@ -803,6 +803,15 @@ export function stockBotTerminalRunStatus(submission: Pick<StockBotSubmission, "
   return undefined;
 }
 
+// StockBot can complete only the finance branch. Older INBOX rows may
+// preserve the sanitized branch error without the richer run metadata.
+function completedFinanceStatus(run: Run): "partial" | "processed" {
+  const technologyFailed = run.classification?.category === "mixed" && run.processedBranches
+    ? !run.processedBranches.includes("technology")
+    : run.error?.startsWith("Technology branch failed (");
+  return technologyFailed ? "partial" : "processed";
+}
+
 export function mergeRunStatus(current: Run["status"], proposed: Run["status"]): Run["status"] {
   const terminal = new Set<Run["status"]>(["processed", "partial", "needs_review", "failed", "skipped"]);
   if (terminal.has(current) && ["pending", "running", "awaiting_media", "downstream_pending"].includes(proposed)) return current;
@@ -840,7 +849,7 @@ function routedFailureSummary(branch: string, message: string, stage: string): s
   if (/credit balance is too low|insufficient[ _-]credits?|out of credits/i.test(message)) return "Technology branch failed (insufficient provider credits)";
   if (/insufficient_quota|rate_limit_error/i.test(message)) return "Technology branch failed (provider quota or rate limit)";
   if (/overloaded|\b5\d\d\b.*"type":"error"|api_error|Connection error/i.test(message)) return "Technology branch failed (provider overloaded or unavailable)";
-  if (/did not return valid JSON|iteration budget|returned no text content|exceeded \d+ iterations/i.test(message)) return "Technology branch failed (agent did not produce a valid answer)";
+  if (/did not return valid JSON|iteration budget|returned no text content|exceeded \d+ iterations/i.test(message)) return `Technology branch failed (${stage} agent did not produce a valid answer)`;
   if (/^GitHub|github\.com|GitHub API/i.test(message)) return "Technology branch failed (GitHub lookup error)";
   return `Technology branch failed (${stage})`;
 }
@@ -1163,7 +1172,7 @@ export async function applyStockBotCompletion(event: StockBotCompletionEvent): P
     if (!run || run.downstreamAnalysisId !== event.analysisId) return undefined;
     run.downstreamStatus = event.status;
     run.downstreamDetailUrl = event.detailUrl ?? detailUrlFor(event.analysisId);
-    if (event.status === "completed") run.status = "processed";
+    if (event.status === "completed") run.status = completedFinanceStatus(run);
     else if (event.status === "partial") run.status = "partial";
     else if (event.status === "canceled") {
       run.status = "skipped";

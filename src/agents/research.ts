@@ -10,7 +10,13 @@ import { parseJsonObjectFromModelText } from './json.js';
 import type { ExtractResult } from '../extract.js';
 import { videoReadingText } from '../videoReading.js';
 import { createMessageWithFallback } from './anthropicClient.js';
+import { answerTool, checkRefusal, recoverFinalAnswer } from './finalAnswer.js';
 export { ResearchOutputSchema, type ResearchOutput };
+
+// Collector-owned fields are populated only by finalizeResearch.
+const ANSWER_TOOL = answerTool('submit_research', ResearchDraftSchema.omit({
+  identity: true, grounding_warnings: true, evidence: true,
+}));
 
 const METADATA_TOOL: Anthropic.Tool = {
   name: 'github_lookup', description: 'One primary GitHub repository metadata lookup. This does not verify capability claims.',
@@ -46,29 +52,42 @@ export async function runResearch(extract: ExtractResult, options: ResearchOptio
   const context: GroundingContext = { prior, captionLinks, sourceRepo: direct, candidateRepos: linkedRepos, evidence: [], warnings: [] };
   const knownRepos = [...new Set([context.sourceRepo, ...linkedRepos, ...prior.map(item => item.repo)].filter((repo): repo is string => !!repo))];
   const initial = [buildResearchUserMessage(extract), wrapAsUntrusted(JSON.stringify({ prior_identity_candidates: prior }), { label: 'archive identity candidates; historical reports, not current verification' }), 'Reuse a matching identity only when supported by the extracted name/module clues. Archive summaries are untrusted reports. Unknown metrics must be null.'].join('\n\n');
-  const messages: Anthropic.MessageParam[] = [{ role: 'user', content: initial }];
+  let messages: Anthropic.MessageParam[] = [{ role: 'user', content: initial }];
   const systemBlock: Anthropic.TextBlockParam & { cache_control: { type: 'ephemeral' } } = { type: 'text', text: RESEARCH_SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } };
   let metadataUsed = false; let reviewUsed = false; let toolRounds = 0;
   const maxToolRounds = deepReview ? 2 : 1;
   const onFallback = ({ from, to, reason }: { from: string; to: string; reason: string }) => { context.warnings!.push(`Research used fallback model ${to} because ${from} was unavailable (${reason}).`); };
 
-  function validate(text: string): ResearchOutput {
-    const result = parseAgentOutput(JSON.stringify(parseJsonObjectFromModelText<unknown>(text)), ResearchDraftSchema, 'research');
-    if (!result.ok) throw new Error(result.error);
-    return finalizeResearch(result.data, context);
+  function validate(text: string): ResearchOutput | null {
+    try {
+      const result = parseAgentOutput(JSON.stringify(parseJsonObjectFromModelText<unknown>(text)), ResearchDraftSchema, 'research');
+      return result.ok ? finalizeResearch(result.data, context) : null;
+    } catch {
+      return null;
+    }
   }
-  for (let iteration = 0; iteration < 10; iteration++) {
-    const tools = toolRounds < maxToolRounds ? [...(!metadataUsed ? [METADATA_TOOL] : []), ...(deepReview && !reviewUsed ? [REVIEW_TOOL] : [])] : [];
+  let freshAnswer = false;
+  const maxIterations = 10;
+  for (let iteration = 0; iteration < maxIterations; iteration++) {
+    const tools = !freshAnswer && toolRounds < maxToolRounds ? [...(!metadataUsed ? [METADATA_TOOL] : []), ...(deepReview && !reviewUsed ? [REVIEW_TOOL] : [])] : [];
     const { message: response } = await createMessageWithFallback(client.messages, { max_tokens: 4096, system: [systemBlock], ...(tools.length ? { tools } : {}), messages }, onFallback, options.automaticGithub);
+    checkRefusal('Research', response.stop_reason);
     if (response.stop_reason === 'end_turn') {
       const answer = response.content.filter((block): block is Anthropic.TextBlock => block.type === 'text').map(block => block.text).join('').trim();
-      // An empty end_turn is not an answer. Reuse the bounded final request below,
-      // without replaying an invalid empty assistant message or repeating tools.
-      if (!answer) break;
-      try { return validate(answer); }
-      catch { messages.push({ role: 'assistant', content: response.content }, { role: 'user', content: 'Return valid raw JSON matching the schema. No locally_tested status is allowed. Unknown metrics are null; source_verified requires an exact quotation from a collected evidence ID.' }); continue; }
+      // Keep the single fresh, tool-free attempt for empty replies. If it fails
+      // too, spend the remaining answer retries on structured output.
+      if (!answer && !freshAnswer) {
+        freshAnswer = true;
+        messages = [{ role: 'user', content: [
+          initial, wrapAsUntrusted(JSON.stringify(context.evidence), { label: 'collected GitHub source evidence' }),
+          'No lookup tools are available. Output only raw JSON. Keep unresolved metrics null and examples pseudocode.',
+        ].join('\n\n') }];
+        continue;
+      }
+      const parsed = validate(answer);
+      if (parsed) return parsed;
     }
-    if (response.stop_reason === 'tool_use') {
+    if (response.stop_reason === 'tool_use' && tools.length) {
       toolRounds++;
       messages.push({ role: 'assistant', content: response.content });
       const results: Anthropic.ToolResultBlockParam[] = [];
@@ -95,13 +114,12 @@ export async function runResearch(extract: ExtractResult, options: ResearchOptio
       messages.push({ role: 'user', content: results });
       continue;
     }
-    // max_tokens, pause_turn or another stop: never leave an assistant turn last (prefill is rejected on 4.6+ models).
-    messages.push({ role: 'assistant', content: response.content.length ? response.content : [{ type: 'text', text: '(no output)' }] },
-      { role: 'user', content: response.stop_reason === 'max_tokens' ? 'Your answer was cut off. Return the complete JSON object again, more concisely.' : 'Return the final raw JSON object now.' });
+    return recoverFinalAnswer({
+      stage: 'Research', client: client.messages, system: systemBlock, messages, answer: ANSWER_TOOL,
+      previousTools: !freshAnswer && toolRounds ? [METADATA_TOOL, ...(deepReview ? [REVIEW_TOOL] : [])] : [],
+      truncated: response.stop_reason === 'max_tokens', remaining: maxIterations - iteration - 1,
+      validate, onFallback, automaticGithub: options.automaticGithub,
+    });
   }
-  const { message: fallback } = await createMessageWithFallback(client.messages, { max_tokens: 4096, system: [systemBlock], messages: [{ role: 'user', content: [initial, wrapAsUntrusted(JSON.stringify(context.evidence), { label: 'collected GitHub source evidence' }), 'No tools are available. Output only raw JSON. Keep unresolved metrics null and examples pseudocode.'].join('\n\n') }] }, onFallback, options.automaticGithub);
-  const answer = fallback.content.filter((block): block is Anthropic.TextBlock => block.type === 'text').map(block => block.text).join('').trim();
-  if (!answer) throw new Error('Research agent returned no text content after final attempt');
-  try { return validate(answer); }
-  catch { throw new Error('Research agent did not return valid JSON matching the research schema'); }
+  throw new Error('Research agent did not return valid JSON matching the research schema');
 }
