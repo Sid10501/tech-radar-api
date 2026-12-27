@@ -9,7 +9,7 @@ function labHarness(requested = "", hash = "#experiments") {
   const script = LAB_DASHBOARD_HTML.match(/<script>([\s\S]*?)<\/script>/)![1];
   const elements = new Map<string, any>();
   for (const match of LAB_DASHBOARD_HTML.matchAll(/\sid="([^"]+)"/g)) elements.set(match[1], {
-    value: "", checked: false, hidden: match[1] === "ideaForm", disabled: false, textContent: "", classList: { toggle() {} },
+    value: "", checked: false, hidden: match[1] === "ideaForm", disabled: false, textContent: "", classList: { toggle() {}, add() {} },
     setAttribute() {}, removeAttribute() {}, replaceChildren() {}, append() {}, reset() {}, scrollIntoView() {}, focus() {}, addEventListener() {},
   });
   const brief = (id: string, title: string, updatedAt = "v1") => ({ id, title, updatedAt, problem: "Known problem", workarounds: [], disagreements: [], existingSolutions: [], projectSlug: null, findingIds: [], evidenceIds: [], visibility: "private", experiment: { question: "Question", successCriteria: "Criterion", status: "planned", result: null, evidenceUrls: [] } });
@@ -35,6 +35,18 @@ describe("owner review browser script", () => {
     expect(h.requests.map(r => r.url)).toEqual(["/api/lab", url]);
     expect(["inbox", "ideas", "experiments"].filter(id => !h.elements.get(id).hidden)).toEqual([view]);
     expect(h.requests.every(r => r.options.method === "GET")).toBe(true);
+  });
+
+  it("prefills a private test with the linked project, finding and measurable goal without a model call", async () => {
+    const h = labHarness();
+    await h.respond(0, { evidence: [], briefs: [] });
+    vm.runInContext("planFromInbox({id:'abc', title:'Demo'},undefined,{project:'Tool',slug:'tool',title:'Timing',test:'Run twice',goal:'Under 20 seconds',finding:{id:'task.md', title:'Example'}, stories:[{term:'timing'}]})", h.context);
+    expect(h.requests).toHaveLength(1);
+    expect(vm.runInContext("editorInput()",h.context)).toMatchObject({
+      inboxItemId:"abc", projectSlug:"tool", findingIds:["task.md"], visibility:"private",
+      experiment:{ question:"Run twice", successCriteria:"Under 20 seconds", status:"planned" }
+    });
+    expect(h.elements.get("publication").hidden).toBe(true);
   });
 
   it("does not fetch the inbox or drafts when locked", async () => {

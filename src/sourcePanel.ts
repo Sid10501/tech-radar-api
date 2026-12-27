@@ -1,3 +1,5 @@
+import { PROJECT_PANEL, PROJECT_SCRIPT } from "./projectPanel.js";
+
 export const SOURCE_PANEL = String.raw`
 <section id="inbox" hidden>
   <div class="panel-head"><h1>Research inbox</h1><button class="secondary" id="refreshInbox">Refresh</button></div>
@@ -35,6 +37,7 @@ export const SOURCE_PANEL = String.raw`
 
     </div>
   </div>
+  ${PROJECT_PANEL}
   <div class="reader" id="reader">
     <div class="queue">
       <div id="filters">
@@ -48,6 +51,7 @@ export const SOURCE_PANEL = String.raw`
 </section>`;
 
 export const SOURCE_SCRIPT = String.raw`
+${PROJECT_SCRIPT}
 const sourceStatus=el('sourceStatus');
 let sourceData=null, sourceRequest=0, selectedSource=null;
 el('toggleSources').onclick=()=>{
@@ -161,6 +165,7 @@ async function showSources(){
     el('xTopics').replaceChildren(...x.topics.map(t=>new Option(t,t)));
     el('xForm').hidden=!x.enabled||x.used;
     renderSources();
+    void refreshProjects(request);
   }catch(error){if(request===sourceRequest)reportSourceError(error)}
 }
 el('refreshInbox').onclick=()=>{el('reader').classList.remove('viewing');showSources()};

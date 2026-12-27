@@ -58,7 +58,7 @@ function setOrigin(id){
   el('extraDetails').open=!id&&!editing;
   el('editHint').textContent=id?'Only you can see this test. Add a measurable goal, then save.':'Choose a discussion below or start from an inbox story or finding. Private by default.';
 }
-function planFromInbox(item,saved){
+function planFromInbox(item,saved,proposal){
   if(unsaved&&!confirm('Discard unsaved experiment changes?'))return;
   edit(saved);
   if(!saved){
@@ -67,9 +67,18 @@ function planFromInbox(item,saved){
     el('problem').value=item.insight||'';
     el('question').value=item.nextStep||item.question||'';
     el('successCriteria').placeholder='For example, find 9 of 10 links without a wrong match.';
+    if(proposal){
+      el('title').value=proposal.project+' · '+proposal.title;
+      el('problem').value=proposal.project+' has a related finding, “'+proposal.finding.title+'”. '+(item.insight||'The inbox story also mentions “'+proposal.stories[0].term+'”.')+' This is an untested idea.';
+      el('projectSlug').value=proposal.slug;
+      el('findingIds').value=proposal.finding.id;
+      el('question').value=proposal.test;
+      el('successCriteria').value=proposal.goal;
+      el('editHint').textContent='Private test for '+proposal.project+'. Review the proposed target and save when ready.';
+    }
     unsaved=true;
   }
-  location.hash='experiments';showView();
+  location.hash='#experiments';showView();
   el('experiments').classList.add('fromInbox');
   el(saved?'experimentStatus':el('problem').value?'successCriteria':'problem').focus();
 }
@@ -102,7 +111,7 @@ function showView(){
     if(id===active)el(button).setAttribute('aria-current','page');
     else el(button).removeAttribute('aria-current');
   }
-  if(active==='inbox'){if(!sourceData)void showSources();else renderSources()}
+  if(active==='inbox'){if(!sourceData)void showSources();else {renderSources();renderProjects()}}
   if(active==='ideas'&&el('ideaForm').hidden)void showIdeas();
 }
 window.addEventListener('hashchange',()=>{status('');showView();if(currentView()==='experiments'&&inboxOrigin){el('editHeading').scrollIntoView({block:'start'})}else window.scrollTo(0,0)});

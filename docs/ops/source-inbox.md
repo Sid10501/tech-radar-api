@@ -6,6 +6,16 @@ Select a story to read its takeaway and suggested test. Search by headline or fi
 
 **Plan this test** fills in a private experiment. Edit the test, set a measurable goal and save it. The inbox can then reopen the saved experiment. Inbox items expire after 14 days. Saved experiments retain the selected text until edited, stay private and have no publish action. This flow makes no paid requests. The separate [idea planner](idea-automation.md) uses eligible archive findings.
 
+## Optional project research
+
+Set `PROJECT_RESEARCH_MODE=local` and restart. Open **Research inbox** and expand the suggested tests above the reader. Select a story to read it in place, or the linked finding to check the archive. **Plan private test** fills in the project, finding, proposed comparison and measurable goal. Review the assumptions and save if useful. To disable this pass, remove the setting or set it to `off`.
+
+On opening or refreshing the inbox, the owner browser separately requests `GET /api/lab/inbox/research`. This uses the existing memory checkout and its usual sync policy. Matching runs locally, without sending inbox text to a model, external search, Telegram or the archive. No background service or additional tokens are needed. The ordinary reader stays usable if the checkout fails.
+
+The matcher requires a Markdown table under `## Active Projects` in `GLOBAL_MEMORY.md`. Use columns `Project`, `Stack` and optionally `Status`. When the status column exists, only rows beginning with “Active” qualify. The name must match the finding’s target project, ignoring case. Stack details and status prose stay on disk and never appear in a suggestion.
+
+A match needs a current story and a published, non-retryable finding about the same topic. The six local checks cover coding agents, speech and video extraction, product demos, writing and design, model costs and invoicing. Each suggestion cites the matched words on both sides. An X query or suggested next step cannot create a match. Already applied findings, dismissed or bookmarked findings and stories already linked to saved experiments are excluded. Radar shows up to three tests, prioritizing topics from more distinct newsletter domains or X handles. A repeated headline or multiple stories from the same source count once within a topic. These are topic overlaps, not independent confirmations. The proposed thresholds are editable starting points.
+
 ## 1. Read selected newsletters
 
 Use a standalone Google Apps Script owned by the mailbox owner. Radar never needs a Google access token. The Gmail read-only permission covers the whole mailbox. The script limits what it reads by query and exact mailbox checks. Review its source and keep the project private.

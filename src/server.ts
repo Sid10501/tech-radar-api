@@ -15,6 +15,7 @@ import { DASHBOARD_HTML } from "./dashboard.js";
 import { IdeaAgent, archiveCandidates, ideaMode, planIdea } from "./ideaAgent.js";
 import { labStateDirectory } from "./automationBudget.js";
 import { SourceInbox, sourceConfig } from "./sourceInbox.js";
+import { projectResearch } from "./projectResearch.js";
 import { registerSourceRoutes } from "./sourceRoutes.js";
 import { registerIdeaRoutes } from "./ideaRoutes.js";
 import { LabStore } from "./lab.js";
@@ -311,7 +312,11 @@ export function buildServer(dependencies: { callbackEvents?: EventReservationSto
     done => archiveCandidates(getAiMemoryDir(), labStore.read(), done));
   const sourceDirectory = path.join(labDirectory, "inbox");
   const sourceInbox = dependencies.sourceInbox ?? new SourceInbox(sourceDirectory, sourceConfig(process.env));
-  registerSourceRoutes(app, sourceInbox, sourceDirectory, isOwnerAuthorized);
+  registerSourceRoutes(app, sourceInbox, sourceDirectory, isOwnerAuthorized,
+    process.env.PROJECT_RESEARCH_MODE === "local" ? async () => {
+      await ensureAiMemoryCheckout();
+      return projectResearch(getAiMemoryDir(), sourceInbox, labStore.read());
+    } : undefined);
   registerIdeaRoutes(app, ideas, labStore, isOwnerAuthorized, ensureAiMemoryCheckout);
   registerLabRoutes(app, labStore, isOwnerAuthorized, dependencies.captureDiscussion,
     async id => { await ensureAiMemoryCheckout(); const detail = getFindingDetail(id); return detail ? { title: detail.finding.title, summary: detail.finding.summary } : null; },

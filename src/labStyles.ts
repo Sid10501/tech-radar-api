@@ -69,6 +69,13 @@ legend{color:var(--teal);font-weight:600;padding-right:12px}
 #sourceSettings p{font-size:14px;margin:6px 0 14px}
 #budgetMeter{width:100%;height:10px;accent-color:var(--teal)}
 .budget strong{font-size:24px}
+#projectResearch{margin:0 0 16px;border:0;padding:0}
+#projectResearch summary{color:var(--teal);font-size:15px}
+#projectResearch article{max-width:820px;padding:18px 0;border-top:1px solid var(--line)}
+#projectResearch .byline{color:var(--teal);margin-bottom:6px}
+#projectResearch button.quiet{color:var(--accent);text-align:left;min-height:34px}
+#projectResearch .evidence{list-style:none;padding:0;margin:0 0 14px;font-size:14px}
+#projectResearch li{margin:3px 0}
 .reader{display:grid;grid-template-columns:minmax(290px,34%) 1fr;border-block:1px solid var(--line)}
 .queue{border-right:1px solid var(--line)}
 #filters{gap:9px;padding:14px 16px 14px 0;border-bottom:1px solid var(--line)}
