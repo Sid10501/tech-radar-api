@@ -32,9 +32,15 @@ const BriefFieldsSchema = z.object({
   existingSolutions: strings, projectSlug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/).nullable(),
   findingIds: z.array(FindingIdSchema).max(20),
   evidenceIds: z.array(z.string().min(1).max(160)).max(20),
+  inboxItemId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   experiment: ExperimentSchema, visibility: z.enum(["private", "public"]),
 }).strict();
 function validateBriefSources(value: z.infer<typeof BriefFieldsSchema>, ctx: z.RefinementCtx) {
+  if (value.inboxItemId) {
+    if (value.visibility !== "private")
+      ctx.addIssue({ code: "custom", path: ["visibility"], message: "Inbox experiments must stay private" });
+    return;
+  }
   if (!value.evidenceIds.length && (value.visibility === "public" || !value.findingIds.length))
     ctx.addIssue({ code: "custom", message: "A public brief requires captured discussion evidence; private drafts require a captured discussion or finding" });
 }
@@ -107,9 +113,17 @@ export class LabStore {
     }
   }
 
-  createBrief(input: unknown): LabBrief {
+  createBrief(input: unknown, hasInboxItem: (id: string) => boolean = () => false): LabBrief {
     const parsed = BriefInputSchema.parse(input); const state = this.read();
-    if (!parsed.evidenceIds.length) throw new Error("An ordinary brief requires captured discussion evidence");
+    if (parsed.inboxItemId) {
+      if (state.briefs.some(brief => brief.inboxItemId === parsed.inboxItemId))
+        throw new LabConflictError("This inbox item already has an experiment. Open it from Experiments.");
+      // Check the live preview only at creation. The private experiment can
+      // outlive the source without copying the message into long-term storage.
+      if (!hasInboxItem(parsed.inboxItemId)) throw new LabConflictError("Inbox item unavailable. Refresh your inbox.");
+    } else if (!parsed.evidenceIds.length) {
+      throw new Error("An ordinary brief requires captured discussion evidence");
+    }
     this.validateReferences(state, parsed.evidenceIds);
     const now = new Date().toISOString();
     const brief = { ...parsed, id: randomUUID(), createdAt: now, updatedAt: now };
@@ -121,7 +135,9 @@ export class LabStore {
     const i = state.briefs.findIndex(value => value.id === id);
     if (i < 0) throw new Error("Brief not found");
     if (state.briefs[i].updatedAt !== expectedUpdatedAt) throw new LabConflictError("Brief changed; reload before saving");
-    if (!parsed.evidenceIds.length && !state.reviews.some(review => review.briefId === id && parsed.findingIds.includes(review.findingId)))
+    if (state.briefs[i].inboxItemId !== parsed.inboxItemId)
+      throw new LabConflictError("You cannot add, change or remove an experiment's inbox origin.");
+    if (!parsed.inboxItemId && !parsed.evidenceIds.length && !state.reviews.some(review => review.briefId === id && parsed.findingIds.includes(review.findingId)))
       throw new Error("A brief without captured discussion evidence must remain linked to its finding");
     this.validateReferences(state, parsed.evidenceIds);
     const updatedAt = new Date(Math.max(Date.now(), Date.parse(state.briefs[i].updatedAt) + 1)).toISOString();
@@ -211,7 +227,7 @@ export class LabStore {
   }
 
   publicFeed() {
-    const state = this.read(); const briefs = state.briefs.filter(brief => brief.visibility === "public");
+    const state = this.read(); const briefs = state.briefs.filter(brief => brief.visibility === "public" && !brief.inboxItemId);
     const referenced = new Set(briefs.flatMap(brief => brief.evidenceIds));
     return { schemaVersion: 1 as const, briefs, evidence: state.evidence.filter(item => referenced.has(item.id)).map(({ id, source, url, title, retrievedAt }) => ({ id, source, url, title, retrievedAt })) };
   }

@@ -31,6 +31,7 @@ RUN npm ci
 # Copy source and build
 COPY tsconfig.json ./
 COPY src ./src
+COPY assets ./assets
 COPY scripts ./scripts
 RUN npm run build
 

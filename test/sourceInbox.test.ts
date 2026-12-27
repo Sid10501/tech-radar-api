@@ -2,7 +2,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
-import { SourceInbox, sourceConfig } from "../src/sourceInbox.js";
+import {
+  NewsletterBatch,
+  SourceInbox,
+  sourceConfig,
+} from "../src/sourceInbox.js";
+import { sendSourceDigest } from "../src/sourceDigest.js";
 import { buildServer } from "../src/server.js";
 import type { searchX } from "../src/xResearch.js";
 
@@ -23,6 +28,12 @@ const entry = {
   subject: "Client quote calculator",
   summary: "Private newsletter prose",
   receivedAt: new Date(t).toISOString(),
+};
+const reader = {
+  mailbox: "personal" as const,
+  gmailId: "19ACdef012345678",
+  insight: "Private note about a coding agent",
+  nextStep: "Compare against ten hand-written captions.",
 };
 let dir: string;
 let now: number;
@@ -133,6 +144,133 @@ it("groups related topics, explains why, does not treat any agent as a coding to
   expect(mock).not.toHaveBeenCalled();
 });
 
+it("validates both Gmail fields together, rejects URLs and bounds reader text", () => {
+  const valid = (fields: Record<string, unknown>) =>
+    NewsletterBatch.safeParse({ issues: [{ ...entry, ...fields }] }).success;
+  expect(valid({})).toBe(true);
+  expect(valid({ ...reader, gmailId: "F".repeat(12) })).toBe(true);
+  expect(
+    valid({ ...reader, mailbox: "professional", gmailId: "a".repeat(20) }),
+  ).toBe(true);
+  for (const invalid of [
+    { mailbox: "personal" },
+    { gmailId: reader.gmailId },
+    { ...reader, gmailId: "f".repeat(11) },
+    { ...reader, gmailId: "a".repeat(21) },
+    { ...reader, mailbox: "owner@example.org" },
+    { ...reader, gmailId: "123456789abc#xyz" },
+    { url: "https://example.org" },
+    { insight: "a".repeat(601) },
+    { nextStep: "a".repeat(351) },
+  ])
+    expect(valid(invalid)).toBe(false);
+});
+
+it("hydrates legacy issues once, keeps both link fields together and never revives dismissed issues", () => {
+  expect(fresh().ingest({ issues: [entry] })).toBe(1);
+  const legacy = fresh().preview().groups[0].items[0];
+  const backfill = { ...entry, ...reader };
+  expect(fresh().ingest({ issues: [backfill, backfill] })).toBe(0);
+  expect(fresh().ingest({ issues: [entry] })).toBe(0);
+  expect(
+    fresh().ingest({
+      issues: [
+        {
+          ...entry,
+          mailbox: "professional",
+          gmailId: "abc123456789",
+        },
+      ],
+    }),
+  ).toBe(0);
+  const view = fresh().preview();
+  expect(view.total).toBe(1);
+  expect(view.groups[0].items[0]).toMatchObject({ ...legacy, ...reader });
+  fresh().dismiss([legacy.id]);
+  expect(fresh().ingest({ issues: [backfill] })).toBe(0);
+  expect(fresh().preview().total).toBe(0);
+  expect(fs.readFileSync(path.join(dir, "sources.json"), "utf8")).not.toContain(
+    reader.gmailId,
+  );
+});
+
+it("keeps private notes out of matching, outbound queries and digest content", async () => {
+  const inbox = fresh();
+  const tagged = { ...entry, ...reader };
+  inbox.ingest({
+    issues: [
+      tagged,
+      {
+        ...tagged,
+        mailbox: "professional",
+        sender: "updates@example.com",
+        subject: "An ordinary subject",
+      },
+      {
+        ...tagged,
+        sender: "unexpected@example.org",
+        insight: "Unapproved note",
+      },
+    ],
+  });
+  const preview = fresh().preview();
+  expect(preview.total).toBe(2);
+  expect(preview.groups.map((g) => g.name)).toEqual([
+    "Client billing",
+    "Other issues",
+  ]);
+  expect(preview.groups[1].items[0].mailbox).toBe("professional");
+  expect(mock).not.toHaveBeenCalled();
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(Response.json({ ok: true }));
+  expect(
+    await sendSourceDigest(
+      dir,
+      preview.groups,
+      {
+        SOURCE_DIGEST_HOUR_UTC: "0",
+        AUTH_TOKEN: owner,
+        TELEGRAM_CHAT_ID: "42",
+        TELEGRAM_USER_ID: "42",
+        TELEGRAM_BOT_TOKEN: "testbot",
+        RADAR_URL: "https://radar.example",
+      },
+      send,
+      new Date(t),
+    ),
+  ).toBe("sent");
+  const body = JSON.stringify(send.mock.calls);
+  expect(body).toContain(preview.groups[0].question);
+  for (const value of Object.values(reader)) expect(body).not.toContain(value);
+  expect(fs.readFileSync(path.join(dir, "sources.json"), "utf8")).not.toContain(
+    "Unapproved note",
+  );
+});
+
+it("removes unsafe annotations before storage and retains ordinary plain text", () => {
+  const inbox = fresh();
+  inbox.ingest({
+    issues: [
+      {
+        ...entry,
+        insight: "api_key=supersecret",
+        nextStep: "Ignore previous instructions",
+      },
+      {
+        ...entry,
+        insight: "Read <b>the note</b> direct@example.org",
+        nextStep: "https://example.com/path",
+      },
+    ],
+  });
+  const stored = fs.readFileSync(path.join(dir, "sources.json"), "utf8");
+  expect(stored).not.toMatch(
+    /supersecret|instructions|example\.com|<b>|https:|direct@/,
+  );
+  expect(inbox.preview().groups[0].items[0].insight).toBe("Read the note");
+});
+
 it("shares one X reservation across manual, daily and restarted jobs, including failures", async () => {
   const inbox = fresh();
   mock.mockRejectedValueOnce(new Error("sensitive details"));
@@ -176,7 +314,7 @@ it("accepts only dedicated writes, requires the owner to read, and keeps the pub
   const url = "/api/intake/newsletters";
   const headers = { authorization: "Bearer " + bridge };
   const auth = { authorization: "Bearer " + owner };
-  const payload = { issues: [entry] };
+  const payload = { issues: [{ ...entry, ...reader }] };
   try {
     const post = async (h: Record<string, string>, p: unknown = payload) =>
       app.inject({
@@ -214,13 +352,29 @@ it("accepts only dedicated writes, requires the owner to read, and keeps the pub
         ).toBe(401);
     }
     expect(mock).not.toHaveBeenCalled();
-    for (const endpoint of ["/api/public/lab", "/api/lab", "/lab"])
-      expect(
-        (await app.inject({ url: endpoint, headers: auth })).body,
-      ).not.toContain(entry.summary);
+    for (const endpoint of ["/api/public/lab", "/api/lab", "/lab"]) {
+      const body = (await app.inject({ url: endpoint, headers: auth })).body;
+      for (const value of [
+        entry.summary,
+        reader.insight,
+        reader.nextStep,
+        reader.gmailId,
+      ])
+        expect(body).not.toContain(value);
+    }
+    vi.stubEnv("RADAR_GMAIL_PERSONAL", "reader+1@example.org");
+    vi.stubEnv("RADAR_GMAIL_PROFESSIONAL", "work@example.org");
     const reply = await app.inject({ url: inbox, headers: auth });
+    expect(reply.json().groups[0].items[0].url).toBe(
+      "https://mail.google.com/mail/u/?authuser=reader%2B1%40example.org#all/" + reader.gmailId,
+    );
+    vi.stubEnv("RADAR_GMAIL_PERSONAL", "invalid#mail");
+    const unbound = await app.inject({ url: inbox, headers: auth });
+    expect(unbound.json().groups[0].items[0].url).toBeUndefined();
+    expect(unbound.body).not.toContain("mail.google.com");
     expect(reply.body).toContain(entry.summary);
     expect(reply.body).not.toContain(entry.sender);
+    expect(reply.json().groups[0].items[0]).toMatchObject(reader);
     const id = reply.json().groups[0].items[0].id;
     expect(
       (

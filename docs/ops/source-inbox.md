@@ -2,11 +2,9 @@
 
 Open **Research inbox** at `/lab#inbox` after deploying the API. Use one writer with `AUTH_TOKEN`, persistent `LAB_STATE_DIR` storage outside the archive and HTTPS. Every integration starts off. You can enable any one independently.
 
-Radar groups short previews by matching specific phrases to seven example experiments. It shows the matching words and favors repeated topics across sources. Multiple reports may repeat the same claim. Read the original issue or post before relying on it. Unmatched issues remain available to browse.
+Select a story to read its takeaway and suggested test. Search by headline or filter by source. **Open original in Gmail** is optional and goes to the specific issue in the connected account when the sender supplied a message ID and the server knows the mailbox. X links go to the source post. Treat reports as claims until verified.
 
-For example, a guide about client quotes and another about invoices can suggest one test. Price five fictional jobs by hand and with a calculator. Compare totals, elapsed time and missing prices. Treat any invented charge as a failure.
-
-**Review question in planner** copies only the suggested question into an editable field. You control whether to request a [paid draft](idea-automation.md). The regular daily idea agent continues to select only eligible archive findings. Inbox entries never trigger model calls, code execution, Git commits or public articles.
+**Plan this test** fills in a private experiment. Edit the test, set a measurable goal and save it. The inbox can then reopen the saved experiment. Inbox items expire after 14 days. Saved experiments retain the selected text until edited, stay private and have no publish action. This flow makes no paid requests. The separate [idea planner](idea-automation.md) uses eligible archive findings.
 
 ## 1. Read selected newsletters
 
@@ -15,16 +13,16 @@ Use a standalone Google Apps Script owned by the mailbox owner. Radar never need
 1. List only the exact newsletter addresses you want to include. Prefer dedicated newsletter senders over addresses that also deliver account or billing notices. Each alias needs its own entry. A single mailbox may send several editions.
 2. Set `NEWSLETTER_SENDERS` (comma-separated) and a separate high-entropy `NEWSLETTER_TOKEN` on the API. Generate a random secret of at least 32 printable non-space ASCII characters. Never use the owner password. Restart the API.
 3. In [Google Apps Script](https://script.google.com/home/start), create a standalone project. In Project Settings, show the manifest file. Replace the contents of [Code.gs](../../integrations/newsletters/Code.gs) and [appsscript.json](../../integrations/newsletters/appsscript.json) in the project with the versions from this repository. The manifest enables Gmail API v1. If using a standard Google Cloud project, enable Gmail API in that project as well.
-4. In Script Properties, add `NEWSLETTER_SENDERS`, `NEWSLETTER_TOKEN` and `RADAR_URL` (your own HTTPS service origin, without a path). Keep secrets out of the code. The server allowlist must include the script's senders.
+4. In Script Properties, add `NEWSLETTER_SENDERS`, `NEWSLETTER_TOKEN` and `RADAR_URL` (your own HTTPS service origin, without a path). Keep secrets out of the code. The server allowlist must include the script's senders. For direct links set the script property `RADAR_MAILBOX` to `personal` or `professional` for the account running it. Set the corresponding address in `RADAR_GMAIL_PERSONAL` or `RADAR_GMAIL_PROFESSIONAL` on the server. Only the authenticated inbox constructs the Gmail URL.
 5. Run `previewNewsletters` and authorize the script. Check the match counts in sender order in the execution log. This step reads sender metadata only and sends nothing to Radar.
 6. Run `syncNewsletters` once. Check the private inbox, then add a daily time-driven trigger for that function if the results are useful. For a second mailbox, repeat with a separate private project under that account and its own subset of senders. For a single owner, configure the same dedicated ingestion secret on both.
 7. To stop, remove the trigger and revoke script access. Unset the API token and restart the service to disable all ingestion. Rotate the token in both places if it leaks.
 
 Each sync checks up to 100 candidates from the last seven days. Gmail may include aliases in search results. The script first asks for only the receipt time and From header. It skips missing or ambiguous senders, unlisted aliases and out-of-range messages before requesting a subject or snippet. It checks the sender again before delivery. Radar independently checks the sender against its own list before saving.
 
-The script selects up to 50 usable previews and submits batches of 20 or fewer. It requests no message bodies, recipients, attachments or raw MIME. The POST contains sender, timestamp, subject and short Gmail snippet. It leaves read status unchanged. A matching From address cannot prove authorship. Snippets may contain personal prose despite filtering. Radar never follows embedded newsletter links.
+The script selects up to 50 usable previews and submits batches of 20 or fewer. It requests no message bodies, recipients, attachments or raw MIME. The POST contains sender, timestamp, subject and short Gmail snippet. With a mailbox configured it also includes the mailbox label and Gmail message ID. The script only collects previews. A separate authorized importer can optionally supply a headline (132 characters), insight (600) and nextStep (350) distilled from the specific issue. Use one scheduled importer per account. The preview alone may be incomplete. It leaves read status unchanged. A matching From address cannot prove authorship. Snippets may contain personal prose despite filtering. Radar never follows embedded newsletter links.
 
-`POST /api/intake/newsletters` uses the dedicated bearer token. HTTP 202 acknowledges the batch without revealing which issues were accepted. Same sender, normalized headline and UTC date count as one issue. Dismissal applies in Radar only. Repeated syncs skip dismissed items until expiry.
+`POST /api/intake/newsletters` uses the dedicated bearer token. HTTP 202 acknowledges the batch without revealing which issues were accepted. Same sender, normalized subject and UTC date count as one issue. A later import can fill missing notes and message references without duplicating the story. Dismissal applies in Radar only. Repeated syncs skip dismissed items until expiry.
 
 ## 2. Search public X posts
 

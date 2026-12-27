@@ -7,22 +7,36 @@ import { INJECTION_PATTERNS } from "./lib/untrustedContent.js";
 import { currentBudget, BudgetError } from "./automationBudget.js";
 import { searchX, validTopic } from "./xResearch.js";
 
-export const NewsletterBatch = z
+// A Gmail message ID is unique within one mailbox. Accept only the pair,
+// never a client-supplied URL, mailbox address or credential.
+const insightLimit = 600;
+const nextStepLimit = 350;
+const readerFields = {
+  gmailId: z
+    .string()
+    .regex(/^[a-f0-9]{12,20}$/i)
+    .optional(),
+  mailbox: z.enum(["personal", "professional"]).optional(),
+  headline: z.string().trim().min(1).max(132).optional(),
+  insight: z.string().trim().min(1).max(insightLimit).optional(),
+  nextStep: z.string().trim().min(1).max(nextStepLimit).optional(),
+};
+function paired(item: { gmailId?: string; mailbox?: string }) {
+  return (item.gmailId === undefined) === (item.mailbox === undefined);
+}
+const NewsletterIssue = z
   .object({
-    issues: z
-      .array(
-        z
-          .object({
-            sender: z.string().max(254).email(),
-            subject: z.string().trim().min(1).max(180),
-            summary: z.string().max(500),
-            receivedAt: z.string().datetime(),
-          })
-          .strict(),
-      )
-      .min(1)
-      .max(20),
+    sender: z.string().max(254).email(),
+    subject: z.string().trim().min(1).max(180),
+    summary: z.string().max(500),
+    receivedAt: z.string().datetime(),
+    ...readerFields,
   })
+  .strict()
+  .refine(paired);
+
+export const NewsletterBatch = z
+  .object({ issues: z.array(NewsletterIssue).min(1).max(20) })
   .strict();
 
 const day = 86_400_000;
@@ -86,6 +100,25 @@ function clean(raw: string) {
 const exclude =
   /\b(?:password|verification code|security alert|sign[- ]?in|one[- ]time|magic link|reset your|receipt for|payment confirmation|your account|your order|your subscription|your (?:\w+ )?wrapped|your \d{4} universe|bearer\s+|(?:token|secret|api[ _-]?key)\s*[:=]|sk-[\w-]{10,}|gh[pousr]_[\w]+|github_pat_)|\b\d+% off\b|^\s*(?:re|fw|fwd):/i;
 
+// These private annotations are for display only. Drop suspect text rather
+// than persisting a partial instruction or credential.
+function readerNote(raw: string | undefined, limit: number) {
+  if (!raw) return;
+  const note = clean(raw);
+  if (!note || note.length > limit) return;
+  for (const value of [raw, note]) {
+    if (
+      exclude.test(value) ||
+      INJECTION_PATTERNS.some((pattern) => pattern.test(value)) ||
+      /(?:\b(?:data|javascript|mailto):|:\/\/|\b[A-Za-z0-9_-]{32,}\b)/i.test(
+        value,
+      )
+    )
+      return;
+  }
+  return note;
+}
+
 // These are suggested tests, never conclusions inferred from a headline.
 // Only these local questions are offered to the planner. Never copy an issue,
 // subject, handle or post into a model prompt or an outbound search.
@@ -131,15 +164,18 @@ export const digestQuestions: string[] = tests.map(
   ([, , question]) => question,
 );
 
-const Entry = z.object({
-  id: z.string().length(64),
-  kind: z.enum(["email", "x"]),
-  date: z.string().datetime(),
-  source: z.string(),
-  title: z.string(),
-  excerpt: z.string(),
-  url: z.string().optional(),
-});
+const Entry = z
+  .object({
+    id: z.string().length(64),
+    kind: z.enum(["email", "x"]),
+    date: z.string().datetime(),
+    source: z.string(),
+    title: z.string(),
+    excerpt: z.string(),
+    url: z.string().optional(),
+    ...readerFields,
+  })
+  .refine(paired);
 type Entry = z.infer<typeof Entry>;
 const State = z.object({
   entries: z.array(Entry),
@@ -226,19 +262,35 @@ export class SourceInbox {
   }
 
   private merge(state: State, items: Entry[]) {
-    const seen = new Set([...state.entries, ...state.ignored].map((e) => e.id));
+    const seen = new Map(state.entries.map((e) => [e.id, e]));
+    const ignored = new Set(state.ignored.map((e) => e.id));
     const now = this.clock();
     let added = 0;
     for (const item of items) {
       const time = Date.parse(item.date);
       if (
-        seen.has(item.id) ||
+        ignored.has(item.id) ||
         !Number.isFinite(time) ||
         time <= now - 14 * day ||
         time > now + 300_000
       )
         continue;
-      seen.add(item.id);
+      const previous = seen.get(item.id);
+      if (previous) {
+        // A later sync can enrich an old preview without changing its age,
+        // original link, digest identity, position or dismissal status.
+        if (previous.kind === "email" && item.kind === "email") {
+          if (!previous.gmailId && item.gmailId) {
+            previous.gmailId = item.gmailId;
+            previous.mailbox = item.mailbox;
+          }
+          previous.headline ??= item.headline;
+          previous.insight ??= item.insight;
+          previous.nextStep ??= item.nextStep;
+        }
+        continue;
+      }
+      seen.set(item.id, item);
       state.entries.push(item);
       added++;
     }
@@ -250,7 +302,10 @@ export class SourceInbox {
 
   ingest({ issues }: z.infer<typeof NewsletterBatch>) {
     const rows: Entry[] = [];
-    for (const issue of issues) {
+    for (const input of issues) {
+      const parsed = NewsletterIssue.safeParse(input);
+      if (!parsed.success) continue;
+      const issue = parsed.data;
       const sender = issue.sender.toLowerCase();
       if (!this.config.senders.includes(sender)) continue;
       const raw = issue.subject + " " + issue.summary;
@@ -267,7 +322,19 @@ export class SourceInbox {
       const id = key(
         ["email", sender, date.slice(0, 10), title.toLowerCase()].join("\n"),
       );
-      rows.push({ id, kind: "email", source, title, excerpt, date });
+      rows.push({
+        id,
+        kind: "email",
+        source,
+        title,
+        excerpt,
+        date,
+        gmailId: issue.gmailId,
+        mailbox: issue.mailbox,
+        headline: readerNote(issue.headline, 132),
+        insight: readerNote(issue.insight, insightLimit),
+        nextStep: readerNote(issue.nextStep, nextStepLimit),
+      });
     }
     return this.merge(this.read(), rows);
   }
