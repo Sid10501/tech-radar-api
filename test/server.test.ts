@@ -219,6 +219,41 @@ describe("server routes", () => {
     } finally { await isolated.close(); delete process.env["MEDIA_UPLOAD_DIR"]; delete process.env["STOCKBOT_UPLOAD_SECRET"]; delete process.env["STOCKBOT_UPLOAD_ALLOWED_ORIGINS"]; fs.rmSync(mediaDir, { recursive: true, force: true }); }
   });
 
+  it("exposes a recovered source only in owner list and detail, never to public feeds or enrichment", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "owner-source-"));
+    const privateDir = path.join(dir, "tech-radar/private-recoveries");
+    const id = "recovered-2026-12-26-example.md";
+    const headers = { authorization: "Bearer owner-test" };
+    try {
+      fs.mkdirSync(privateDir, { recursive: true });
+      fs.writeFileSync(path.join(privateDir, id), "# PrivateOnlyExample\n\n**Saved:** 2026-12-26\n\n## TL;DR\n\nOwnerOnlyMarker");
+      fs.symlinkSync(path.join(privateDir, id), path.join(privateDir, "recovered-2026-12-26-link.md"));
+      vi.stubEnv("AI_MEMORY_LOCAL_DIR", dir);
+      vi.stubEnv("AUTH_TOKEN", "owner-test");
+      for (const url of ["/api/findings", "/api/findings/" + id]) {
+        expect((await app.inject({ method: "GET", url })).statusCode).toBe(401);
+        const res = await app.inject({ method: "GET", url, headers });
+        expect(res.statusCode).toBe(200);
+        expect(res.body).toContain("PrivateOnlyExample");
+        expect(res.body).not.toContain("link.md");
+        expect(res.headers["cache-control"]).toContain("no-store");
+      }
+      for (const url of ["/api/public/findings", "/api/public/findings/rss", "/api/public/audit", "/api/public/findings/"+id]) {
+        const res = await app.inject({ method: "GET", url, headers });
+        expect(res.statusCode).toBe(url.endsWith(".md") ? 404 : 200);
+        expect(res.body).not.toMatch(/PrivateOnlyExample|OwnerOnlyMarker|recovered-2026/);
+      }
+      expect((await app.inject({ method: "POST", url: "/api/admin/enrich/"+id, headers })).statusCode).toBe(404);
+      expect(runnerMock.runPipeline).not.toHaveBeenCalled();
+      vi.stubEnv("AUTH_TOKEN", "");
+      expect((await app.inject({ method: "GET", url: "/api/findings" })).body).not.toContain("PrivateOnlyExample");
+      expect((await app.inject({ method: "GET", url: "/api/findings/"+id })).statusCode).toBe(404);
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("redacts stored URL credentials on every public finding route", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "server-public-url-privacy-"));
     const previousDir = process.env["AI_MEMORY_LOCAL_DIR"];

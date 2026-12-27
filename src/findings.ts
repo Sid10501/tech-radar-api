@@ -1246,6 +1246,27 @@ export function listClusteredFindings(aiMemoryDir = getAiMemoryDir()): FindingSu
   });
 }
 
+// Only the authenticated owner list and detail routes use these files.
+// Keep them out of ordinary findings, public projections and retry jobs.
+export function ownerRecoveries(aiMemoryDir = getAiMemoryDir(), id?: string): FindingDetail[] {
+  const dir = path.join(aiMemoryDir, "tech-radar", "private-recoveries");
+  if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return [];
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const file = entry.name;
+    if (!entry.isFile() || (id !== undefined && file !== id) ||
+        !/^recovered-\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md$/.test(file)) return [];
+    if (fs.existsSync(path.join(getFindingsDir(aiMemoryDir), file))) return [];
+    const location = path.join(dir, file);
+    if (fs.statSync(location).size > 256_000) return [];
+    const markdown = fs.readFileSync(location, "utf8");
+    const finding = parseFindingMarkdown(file, markdown);
+    finding.path = "tech-radar/private-recoveries/" + file;
+    finding.triage.retryable = false;
+    finding.recommendedAction = "Review";
+    return [findingDetail(finding, markdown)];
+  });
+}
+
 export function getFindingDetail(filename: string, aiMemoryDir = getAiMemoryDir()): FindingDetail | null {
   const safeName = path.basename(filename);
   if (safeName !== filename || !safeName.endsWith(".md")) return null;
@@ -1253,6 +1274,10 @@ export function getFindingDetail(filename: string, aiMemoryDir = getAiMemoryDir(
   if (!fs.existsSync(fullPath)) return null;
   const markdown = fs.readFileSync(fullPath, "utf8");
   const finding = listFindings(aiMemoryDir).find((candidate) => candidate.filename === safeName) ?? parseFindingMarkdown(safeName, markdown);
+  return findingDetail(finding, markdown);
+}
+
+function findingDetail(finding: FindingSummary, markdown: string): FindingDetail {
   return {
     finding,
     markdown,
