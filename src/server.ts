@@ -1,3 +1,4 @@
+import { registerRadarFonts } from "./radarFonts.js";
 import { hasRedactedUrlCredentials } from "./urlPrivacy.js";
 import { readStillFailing, type FailureReason } from "./failedRuns.js";
 import Fastify, { type FastifyReply } from "fastify";
@@ -213,6 +214,7 @@ export function buildServer(dependencies: { callbackEvents?: EventReservationSto
     }
   }
   const app = Fastify({ logger: true });
+  registerRadarFonts(app);
   app.register(multipart, { limits: { files: 1, fileSize: MAX_LOCAL_MEDIA_BYTES, fields: 10, parts: 11 } });
   const callbackStatePath = process.env["RUN_STATE_DIR"]
     ? path.join(path.resolve(process.env["RUN_STATE_DIR"]), "stockbot-callback-events.json")
@@ -308,10 +310,12 @@ export function buildServer(dependencies: { callbackEvents?: EventReservationSto
     process.env["ANTHROPIC_API_KEY"]?.trim() && process.env["AUTH_TOKEN"]?.trim() ? planIdea : undefined,
     done => archiveCandidates(getAiMemoryDir(), labStore.read(), done));
   const sourceDirectory = path.join(labDirectory, "inbox");
-  registerSourceRoutes(app, dependencies.sourceInbox ?? new SourceInbox(sourceDirectory, sourceConfig(process.env)), sourceDirectory, isOwnerAuthorized);
+  const sourceInbox = dependencies.sourceInbox ?? new SourceInbox(sourceDirectory, sourceConfig(process.env));
+  registerSourceRoutes(app, sourceInbox, sourceDirectory, isOwnerAuthorized);
   registerIdeaRoutes(app, ideas, labStore, isOwnerAuthorized, ensureAiMemoryCheckout);
   registerLabRoutes(app, labStore, isOwnerAuthorized, dependencies.captureDiscussion,
-    async id => { await ensureAiMemoryCheckout(); const detail = getFindingDetail(id); return detail ? { title: detail.finding.title, summary: detail.finding.summary } : null; });
+    async id => { await ensureAiMemoryCheckout(); const detail = getFindingDetail(id); return detail ? { title: detail.finding.title, summary: detail.finding.summary } : null; },
+    id => sourceInbox.preview().groups.some(group => group.items.some(item => item.id === id)));
 
   // "Ask my radar" MCP endpoint (Streamable HTTP, stateless: one server + transport per request).
   app.post("/mcp", async (request, reply) => {

@@ -23,28 +23,58 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="data:,">
   <title>Tech Radar</title>
+  <link rel="stylesheet" href="/radar-fonts.css">
   <link rel="alternate" type="application/rss+xml" title="Tech Radar findings" href="/api/public/findings/rss">
   <style>
+    /* Shared Build with Grover palette. Set a scheme for native inputs too. */
     :root {
+      color-scheme: dark;
+      --ink: #E6E9F0;
+      --body: #CFD5E3;
+      --muted: #9AA4B8;
+      --line: #2A3247;
+      --edge: #67748F;
+      --bg: #0B0E14;
+      --panel: #111624;
+      --wash: #191F30;
+      --selected: #20283B;
+      --accent: #E8930C;
+      --on-accent: #0B0E14;
+      --teal: #2AA79B;
+      --teal-soft: #122C31;
+      --success: #6AD3C7;
+      --amber-soft: #382B18;
+      --warning: #FFC24D;
+      --red-soft: #39202B;
+      --error: #FFB3B2;
+      --heading: "Space Grotesk",Inter,system-ui,sans-serif;
+      --mono: "JetBrains Mono",ui-monospace,monospace;
+    }
+    :root[data-theme="light"] {
       color-scheme: light;
-      --ink: #17241d;
-      --muted: #51675b;
-      --faint: #87928c;
-      --line: #dde4df;
-      --paper: #f7f8f3;
-      --panel: #ffffff;
-      --wash: #eef2ec;
-      --green: #1d4936;
-      --green-soft: #e5efe7;
-      --gold: #e7bd4d;
-      --red-soft: #f8e5e1;
-      --amber-soft: #fff2cb;
-      --shadow: 0 20px 50px rgba(23, 31, 27, 0.11);
+      --ink: #0B0E14;
+      --body: #34415A;
+      --muted: #5B667E;
+      --line: #DDE1E9;
+      --edge: #7A869D;
+      --bg: #F7F8FA;
+      --panel: #FFFFFF;
+      --wash: #EEF1F6;
+      --selected: #E7ECF4;
+      --accent: #8A5000;
+      --on-accent: #FFFFFF;
+      --teal: #126F67;
+      --teal-soft: #DDF3EF;
+      --success: #0A655B;
+      --amber-soft: #FFF0CF;
+      --warning: #784300;
+      --red-soft: #FFEBEA;
+      --error: #982D33;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      background: var(--wash);
+      background: var(--bg);
       color: var(--ink);
       font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
@@ -59,47 +89,53 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       height: 100vh;
       min-height: 0;
       display: grid;
-      grid-template-rows: 58px 1fr;
+      grid-template-rows: 64px minmax(0, 1fr);
       overflow: hidden;
     }
     .topbar {
       display: grid;
-      grid-template-columns: auto minmax(220px, 560px) auto;
+      grid-template-columns: auto minmax(156px, 560px) minmax(max-content, 1fr) 40px;
       gap: 14px;
       align-items: center;
       padding: 0 18px;
-      background: var(--ink);
-      color: #fff9eb;
+      background: var(--bg);
+      border-bottom: 1px solid var(--line);
     }
     .logo {
       display: flex;
-      align-items: center;
-      gap: 10px;
-      font-weight: 850;
-      min-width: 162px;
+      align-items: baseline;
+      gap: 14px;
+      text-decoration: none;
+      font: 650 18px/1.3 var(--heading);
+      letter-spacing: -.03em;
     }
-    .mark {
-      width: 32px;
-      height: 32px;
-      border-radius: 8px;
+    .mark { font: 600 16px var(--mono); letter-spacing: -.04em; }
+    .mark span, .logo:hover { color: var(--accent); }
+    .theme-switch {
       display: grid;
       place-items: center;
-      background: var(--gold);
-      color: var(--ink);
-      font-size: 12px;
-      font-weight: 900;
+      width: 40px;
+      height: 40px;
+      color: var(--body);
+      background: none;
+      border: 0;
+      border-radius: 8px;
     }
+    .theme-switch:hover { color: var(--accent); background: var(--wash); }
+    .theme-switch .moon, :root[data-theme="light"] .theme-switch .sun { display: none; }
+    :root[data-theme="light"] .theme-switch .moon { display: inline; }
     .search {
+      min-width: 0;
       width: 100%;
       height: 38px;
-      border: 1px solid rgba(255,249,235,.18);
-      background: rgba(255,255,255,.07);
+      border: 1px solid var(--edge);
+      background: var(--panel);
       border-radius: 8px;
-      color: #fff9eb;
+      color: var(--ink);
       padding: 0 12px;
       outline: none;
     }
-    .search::placeholder { color: #bac5be; }
+    .search::placeholder { color: var(--muted); }
     .top-actions {
       display: flex;
       justify-content: end;
@@ -108,20 +144,24 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     }
     .button {
       height: 38px;
-      border: 1px solid rgba(255,249,235,.2);
+      border: 1px solid var(--edge);
       border-radius: 8px;
-      background: rgba(255,255,255,.06);
-      color: #fff9eb;
+      background: var(--panel);
+      color: var(--ink);
       padding: 0 12px;
-      font-weight: 780;
+      font-size: 14px;
+      font-weight: 600;
       display: inline-grid;
       place-items: center;
       white-space: nowrap;
     }
-    .button.primary {
-      background: var(--gold);
-      border-color: var(--gold);
-      color: var(--ink);
+    .button:hover, .inline-action:hover, .mobile-back:hover, .filter:not([disabled]):hover {
+      border-color: var(--accent);
+    }
+    .button.primary, .inline-action.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--on-accent);
     }
     .short-label { display: none; }
     .sid-unlocked #unlock, .sid-unlocked .queue-filter-summary { display: none; }
@@ -133,15 +173,16 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       min-height: 40px;
       padding: 7px;
       border-radius: 8px;
-      background: var(--green-soft);
-      color: var(--green);
+      background: var(--teal-soft);
+      color: var(--success);
       font-size: 13px;
-      font-weight: 760;
+      font-weight: 600;
       text-align: center;
       text-decoration: none;
     }
     .owner-tools a:hover { text-decoration: underline; }
-    :focus-visible, .search:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+    .item:focus-visible { outline-offset: -4px; }
+    :focus-visible, .search:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
     .workspace {
       display: grid;
       grid-template-columns: minmax(300px, 390px) minmax(0, 1fr);
@@ -150,7 +191,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         "queue toolbar"
         "queue audit"
         "queue content";
-      height: calc(100vh - 58px);
+      height: 100%;
       min-height: 0;
       overflow: hidden;
     }
@@ -165,20 +206,22 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     }
     .queue-head {
       padding: 16px;
-      border-bottom: 1px solid #edf1ec;
+      border-bottom: 1px solid var(--line);
     }
     .queue-title {
+      font: 600 19px/1.2 var(--heading);
       display: flex;
       justify-content: space-between;
       gap: 12px;
       align-items: baseline;
       margin-bottom: 12px;
-      font-weight: 860;
+      font-weight: 600;
     }
     .count {
+      font-family: var(--mono);
       color: var(--muted);
       font-size: 12px;
-      font-weight: 760;
+      font-weight: 600;
     }
     .queue-head.compact {
       padding: 14px 16px 12px;
@@ -190,7 +233,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       gap: 6px;
       color: var(--muted);
       font-size: 12px;
-      font-weight: 760;
+      font-weight: 600;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -216,13 +259,13 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     .filter.more-filter { display: none; }
     .health-chip {
       min-width: 0;
-      color: #314138;
-      background: #f7f8f3;
-      border: 1px solid #dfe7dd;
+      color: var(--body);
+      background: var(--bg);
+      border: 1px solid var(--line);
       border-radius: 8px;
       padding: 7px 8px;
-      font-size: 11px;
-      font-weight: 800;
+      font-size: 12px;
+      font-weight: 600;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -238,7 +281,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       gap: 7px;
       padding: 12px 24px;
       border-bottom: 1px solid var(--line);
-      background: rgba(238, 242, 236, .94);
+      background: var(--bg);
     }
     .toolbar-filter-group {
       display: flex;
@@ -248,30 +291,32 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     }
     .filter {
       flex: 0 0 auto;
-      border: 1px solid #d7dfd5;
-      border-radius: 999px;
-      background: var(--paper);
-      color: #415247;
+      border: 1px solid var(--edge);
+      border-radius: 6px;
+      background: var(--bg);
+      color: var(--body);
       padding: 6px 10px;
-      font-size: 11px;
-      font-weight: 800;
+      font-size: 12px;
+      font-weight: 600;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       min-height: 30px;
     }
     .filter.active {
-      background: var(--green);
-      border-color: var(--green);
-      color: #fff9eb;
+      background: var(--teal-soft);
+      border-color: var(--teal);
+      color: var(--success);
     }
     .filter[disabled] {
-      opacity: .45;
+      color: var(--muted);
+      border-color: var(--line);
+      border-style: dashed;
       cursor: not-allowed;
     }
     .filter span {
       color: inherit;
-      opacity: .72;
+      opacity: .94;
       margin-left: 3px;
     }
     .audit-toggle {
@@ -283,7 +328,6 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       border: 1px solid var(--line);
       border-radius: 8px;
       background: var(--panel);
-      box-shadow: var(--shadow);
     }
     .audit-metrics {
       display: grid;
@@ -304,15 +348,15 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     .item {
       width: 100%;
       border: 0;
-      border-bottom: 1px solid #edf1ec;
-      background: #fff;
+      border-bottom: 1px solid var(--line);
+      background: var(--panel);
       text-align: left;
       padding: 14px 16px;
     }
-    .item:hover { background: #fbfcf8; }
+    .item:hover { background: var(--wash); }
     .item.selected {
-      background: #f4f8f1;
-      box-shadow: inset 4px 0 0 var(--green);
+      background: var(--selected);
+      box-shadow: inset 3px 0 0 var(--accent);
     }
     .item-top {
       display: flex;
@@ -323,27 +367,27 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     }
     .item-title {
       color: var(--ink);
-      font-size: 14px;
-      font-weight: 820;
+      font-size: 16px;
+      font-family: var(--heading);
+      font-weight: 600;
       line-height: 1.4;
       overflow-wrap: anywhere;
     }
     .pill {
       flex: 0 0 auto;
-      border-radius: 999px;
+      border-radius: 6px;
       padding: 4px 8px;
-      font-size: 10px;
-      font-weight: 860;
-      text-transform: uppercase;
-      letter-spacing: .02em;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: capitalize;
     }
-    .pill.strong { background: var(--green-soft); color: #176236; }
-    .pill.review { background: var(--amber-soft); color: #755300; }
-    .pill.weak { background: var(--red-soft); color: #8c332b; }
+    .pill.strong { background: var(--teal-soft); color: var(--success); }
+    .pill.review { background: var(--amber-soft); color: var(--warning); }
+    .pill.weak { background: var(--red-soft); color: var(--error); }
     .item-meta {
       color: var(--muted);
-      font-size: 11px;
-      line-height: 1.4;
+      font-size: 13px;
+      line-height: 1.5;
     }
     .item-evidence {
       display: flex;
@@ -352,13 +396,13 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       margin-top: 7px;
     }
     .evidence-chip {
-      color: #405146;
-      background: #edf2ec;
-      border: 1px solid #dfe7dd;
-      border-radius: 999px;
+      color: var(--body);
+      background: var(--wash);
+      border: 1px solid var(--line);
+      border-radius: 6px;
       padding: 3px 6px;
-      font-size: 10px;
-      font-weight: 820;
+      font-size: 11px;
+      font-weight: 600;
     }
     .evidence-chip.muted {
       color: var(--muted);
@@ -381,13 +425,14 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       display: none;
     }
     .mobile-back {
-      border: 1px solid #d4ddd2;
+      min-height: 40px;
+      border: 1px solid var(--edge);
       border-radius: 8px;
-      background: var(--paper);
-      color: #24352b;
+      background: var(--bg);
+      color: var(--ink);
       padding: 8px 10px;
       font-size: 12px;
-      font-weight: 840;
+      font-weight: 600;
     }
     .mobile-detail-context {
       min-width: 0;
@@ -395,7 +440,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       gap: 8px;
       color: var(--muted);
       font-size: 11px;
-      font-weight: 780;
+      font-weight: 600;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -404,29 +449,28 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       background: var(--panel);
       border: 1px solid var(--line);
       border-radius: 8px;
-      box-shadow: var(--shadow);
       overflow: hidden;
     }
     .hero-main {
       padding: 22px;
     }
     .breadcrumb {
+      font-family: var(--mono);
       color: var(--muted);
       font-size: 12px;
       margin-bottom: 10px;
     }
     .headline {
-      font-size: clamp(24px, 3vw, 36px);
-      line-height: 1.05;
-      font-weight: 900;
+      font: 700 clamp(26px, 3vw, 36px)/1.15 var(--heading);
+      letter-spacing: -.035em;
       max-width: 820px;
       margin-bottom: 12px;
     }
     .summary {
-      color: #3c4a42;
-      font-size: 15px;
-      line-height: 1.55;
-      max-width: 860px;
+      color: var(--body);
+      font-size: 16px;
+      line-height: 1.6;
+      max-width: 74ch;
     }
     .hero-actions {
       display: flex;
@@ -435,56 +479,51 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       margin-top: 18px;
     }
     .inline-action {
-      border: 1px solid #d4ddd2;
+      border: 1px solid var(--edge);
       border-radius: 8px;
-      background: var(--paper);
-      color: #24352b;
+      background: var(--bg);
+      color: var(--ink);
       padding: 9px 12px;
-      font-size: 12px;
-      font-weight: 820;
+      font-size: 14px;
+      font-weight: 600;
       text-decoration: none;
-    }
-    .inline-action.primary {
-      background: var(--green);
-      border-color: var(--green);
-      color: #fff9eb;
     }
     .private-strip {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 1px;
-      background: #e5eae4;
-      border-top: 1px solid #e5eae4;
+      background: var(--line);
+      border-top: 1px solid var(--line);
     }
     .private-cell {
       min-width: 0;
-      background: #fbfcf8;
+      background: var(--wash);
       padding: 13px 16px;
     }
     .cell-label {
-      color: #536459;
+      color: var(--muted);
       font-size: 11px;
       text-transform: uppercase;
       letter-spacing: .04em;
-      font-weight: 820;
+      font-weight: 600;
       margin-bottom: 5px;
     }
     .cell-value {
       font-size: 13px;
-      font-weight: 830;
+      font-weight: 600;
       overflow-wrap: anywhere;
     }
     .side .hint { font-size: 13px; color: var(--muted); }
-    .owner-note { font-size: 13px; line-height: 1.5; margin-top: 12px; color: #415247; }
-    .owner-note strong { color: var(--green); }
-    #sid-review-panel { scroll-margin-top: 64px; border-top: 3px solid var(--green); }
+    .owner-note { font-size: 13px; line-height: 1.5; margin-top: 12px; color: var(--body); }
+    .owner-note strong { color: var(--accent); }
+    #sid-review-panel { scroll-margin-top: 64px; border-top: 3px solid var(--teal); }
     #sid-review-panel label { display: grid; gap: 5px; margin-bottom: 14px; font-weight: 700; }
     #sid-review-panel :is(select, input, textarea) {
       width: 100%;
       min-width: 0;
-      border: 1px solid #9eada3;
+      border: 1px solid var(--edge);
       border-radius: 6px;
-      background: white;
+      background: var(--bg);
       color: var(--ink);
       padding: 9px;
       line-height: 1.45;
@@ -495,14 +534,14 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     #sid-review-panel textarea { min-height: 84px; resize: vertical; }
     #sid-review-panel fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 8px; }
     #sid-review-panel button:not(.inline-action) {
-      color: white; background: var(--green); border: 0; border-radius: 8px; padding: 11px 14px;
+      color: var(--on-accent); background: var(--accent); border: 0; border-radius: 8px; padding: 11px 14px;
       font-weight: 700;
     }
     #sid-review-panel button:disabled { opacity: .6; cursor: wait; }
-    #sid-review-panel .hint { color: #536459; font-size: 13px; }
+    #sid-review-panel .hint { color: var(--muted); font-size: 13px; }
     .panel-body.markdown > :first-child { margin-top: 0; }
     .panel-body.markdown > :last-child { margin-bottom: 0; }
-    .markdown a { text-underline-offset: 3px; color: #145b32; }
+    .markdown a, .panel-body a:not(.inline-action, .workflow-link) { text-underline-offset: 3px; color: var(--accent); }
     .body-grid > *, .side > * { min-width: 0; }
     .hero, .panel, .item-meta { overflow-wrap: anywhere; }
     .body-grid {
@@ -520,16 +559,16 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     }
     .panel + .panel { margin-top: 12px; }
     .panel-head {
-      padding: 12px 14px;
-      border-bottom: 1px solid #edf1ec;
-      background: var(--paper);
-      color: var(--green);
-      font-size: 14px;
-      font-weight: 860;
+      font-family: var(--heading);
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--line);
+      color: var(--ink);
+      font-size: 17px;
+      font-weight: 600;
     }
     .panel-body {
-      padding: 14px;
-      color: #34423a;
+      padding: 16px;
+      color: var(--body);
       font-size: 15px;
       line-height: 1.6;
     }
@@ -540,18 +579,20 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     .markdown h1 { font-size: 22px; }
     .markdown h2 { font-size: 17px; margin-top: 20px; }
     .markdown h3 { font-size: 14px; margin-top: 16px; }
-    .markdown p, .markdown li { color: #34423a; }
+    .markdown p, .markdown li { color: var(--body); }
     .markdown ul { padding-left: 20px; }
+    .markdown pre, .markdown code { font-family: var(--mono); }
     .markdown pre {
       white-space: pre-wrap;
       overflow-wrap: anywhere;
-      background: #f6f7f3;
-      border: 1px solid #e1e6df;
+      background: var(--bg);
+      border: 1px solid var(--line);
       border-radius: 8px;
       padding: 12px;
       font-size: 12px;
     }
     .side { display: grid; gap: 12px; }
+    .side .panel + .panel { margin-top: 0; }
     .workflow-map {
       display: grid;
       gap: 8px;
@@ -562,15 +603,15 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       gap: 10px;
       align-items: center;
       padding: 10px;
-      border: 1px solid #e1e7df;
+      border: 1px solid var(--line);
       border-radius: 8px;
-      background: #fbfcf8;
+      background: var(--wash);
       text-decoration: none;
       color: inherit;
     }
     .workflow-link:hover {
-      border-color: #b8c9bd;
-      background: #f5f8f2;
+      border-color: var(--edge);
+      background: var(--selected);
     }
     .workflow-main {
       min-width: 0;
@@ -578,7 +619,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     .workflow-title {
       color: var(--ink);
       font-size: 13px;
-      font-weight: 850;
+      font-weight: 600;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -597,11 +638,11 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       gap: 10px;
       align-items: center;
       padding: 9px 0;
-      border-bottom: 1px solid #edf1ec;
+      border-bottom: 1px solid var(--line);
     }
     .row:last-child { border-bottom: 0; }
     .row-label {
-      color: #43534a;
+      color: var(--body);
       font-size: 12px;
       overflow: hidden;
       white-space: nowrap;
@@ -610,37 +651,37 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     .badge {
       max-width: 145px;
       border-radius: 6px;
-      background: #edf2ec;
-      color: #405146;
+      background: var(--wash);
+      color: var(--body);
       padding: 4px 7px;
-      font-size: 10px;
-      font-weight: 850;
+      font-size: 11px;
+      font-weight: 600;
     }
     details {
-      border-top: 1px solid #edf1ec;
+      border-top: 1px solid var(--line);
       padding: 12px 14px;
     }
     details:first-of-type { border-top: 0; }
     summary {
-      color: var(--green);
+      color: var(--teal);
       font-size: 12px;
-      font-weight: 860;
+      font-weight: 600;
       cursor: pointer;
     }
     .details-content {
       margin-top: 12px;
-      color: #34423a;
+      color: var(--body);
       font-size: 13px;
       line-height: 1.55;
     }
     .empty {
       margin: 28px;
       padding: 36px;
-      border: 1px dashed #cad5cc;
+      border: 1px dashed var(--edge);
       border-radius: 8px;
       color: var(--muted);
       text-align: center;
-      background: rgba(255,255,255,.55);
+      background: var(--panel);
     }
     .loading-list {
       padding: 14px 16px;
@@ -649,7 +690,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     }
     .skeleton {
       border-radius: 8px;
-      background: linear-gradient(90deg, #edf2ec 0%, #f7f8f3 48%, #edf2ec 100%);
+      background: linear-gradient(90deg, var(--wash) 0%, var(--bg) 48%, var(--wash) 100%);
       background-size: 220% 100%;
       animation: shimmer 1.1s linear infinite;
     }
@@ -664,12 +705,16 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       right: 18px;
       bottom: 18px;
       background: var(--ink);
-      color: #fff9eb;
+      color: var(--bg);
+      max-width: calc(100vw - 36px);
+      overflow-wrap: anywhere;
+      z-index: 10;
       border-radius: 8px;
       padding: 10px 12px;
       font-size: 13px;
       display: none;
     }
+    @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
     @media (max-width: 980px) {
       html,
       body {
@@ -681,7 +726,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         grid-template-rows: auto minmax(0, 1fr);
       }
       .topbar {
-        grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+        grid-template-columns: auto minmax(0, 1fr) 40px;
         gap: 8px;
         padding: 10px 12px;
       }
@@ -689,12 +734,9 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         min-width: 0;
         gap: 8px;
       }
-      .mark {
-        width: 28px;
-        height: 28px;
-        border-radius: 7px;
-      }
+      .theme-switch { grid-row: 2; grid-column: 3; }
       .top-actions {
+        grid-column: 2 / -1;
         min-width: 0;
         width: 100%;
         display: grid;
@@ -705,16 +747,16 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       .button {
         min-width: 0;
         width: 100%;
-        height: 38px;
+        height: 40px;
         padding: 0 2px;
-        font-size: 11px;
+        font-size: 12px;
         overflow: hidden;
         text-overflow: ellipsis;
       }
       .wide-label { display: none; }
       .short-label { display: inline; }
       .search {
-        grid-column: 1 / -1;
+        grid-column: 1 / 3;
         grid-row: 2;
         height: 38px;
         font-size: 16px;
@@ -758,6 +800,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         padding: 10px 12px;
       }
       .queue-title {
+      font: 600 19px/1.2 var(--heading);
         margin-bottom: 8px;
       }
       .queue-filter-summary {
@@ -780,9 +823,9 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         gap: 6px;
         min-height: 44px;
         padding: 8px 12px;
-        border-bottom: 1px solid #edf1ec;
-        background: #fbfcf8;
-        color: #314138;
+        border-bottom: 1px solid var(--line);
+        background: var(--wash);
+        color: var(--body);
         font-size: 11px;
       }
       .mobile-detail-open .filter-toolbar,
@@ -802,7 +845,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         display: block;
         min-height: 34px;
         padding: 9px 12px;
-        font-weight: 850;
+        font-weight: 600;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -880,7 +923,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         gap: 10px;
         padding: 10px 12px;
         border-bottom: 1px solid var(--line);
-        background: rgba(255, 255, 255, .96);
+        background: var(--panel);
         backdrop-filter: blur(10px);
       }
       .hero {
@@ -947,16 +990,19 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       .logo > div:last-child {
         display: none;
       }
-      .topbar {
-        grid-template-columns: 28px minmax(0, 1fr);
-      }
+      .mark { font-size: 15px; }
+      .primary-filter { font-size: 11px; }
+      .primary-filters { gap: 3px; }
+      .filter-toolbar { gap: 4px; padding-inline: 8px; }
     }
   </style>
 </head>
 <body>
   <div id="dashboard-root" class="app">
     <header class="topbar">
-      <div class="logo"><div class="mark">TR</div><div>Tech Radar</div></div>
+      <a class="logo" href="https://www.sidharthgrover.com/radar" referrerpolicy="no-referrer" aria-label="Build with Grover · Public Tech Radar">
+        <div class="mark">bwg<span>&gt;</span></div><div>Tech Radar</div>
+      </a>
       <input id="search" type="search" class="search" aria-label="Search findings" placeholder="Search findings, tools or sources">
       <div class="top-actions">
         <a href="/lab" class="button" style="text-decoration:none"><span class="wide-label">Radar Lab</span><span class="short-label">Lab</span></a>
@@ -965,6 +1011,12 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         <button id="unlock" class="button"><span class="wide-label">Unlock</span><span class="short-label">Unlock</span></button>
         <button id="add-url" class="button primary"><span class="wide-label">Add URL</span><span class="short-label">Add</span></button>
       </div>
+      <button id="theme-switch" class="theme-switch" type="button" aria-label="Switch to light theme" title="Switch to light theme">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+          <path class="moon" d="M20.8 14a9 9 0 1 1-10.9-10.8A8 8 0 0 0 20.8 14Z"/>
+        </svg>
+      </button>
     </header>
     <div class="workspace">
       <div id="filter-toolbar" class="filter-toolbar" aria-label="Filter findings">
@@ -1030,6 +1082,24 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     const token = new URLSearchParams(location.search).get("token") || "";
     state.privateUnlocked = Boolean(token);
     const $ = (id) => document.getElementById(id);
+    function applyTheme(value) {
+      const light = value === "light";
+      document.documentElement.dataset.theme = light ? "light" : "dark";
+      const label = light ? "Switch to dark theme" : "Switch to light theme";
+      $("theme-switch").setAttribute("aria-label", label);
+      $("theme-switch").title = label;
+    }
+    let preferredTheme;
+    try { preferredTheme = localStorage.getItem("radar-theme"); } catch {}
+    applyTheme(preferredTheme);
+    $("theme-switch").addEventListener("click", () => {
+      const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+      applyTheme(next);
+      try { localStorage.setItem("radar-theme", next); } catch {}
+    });
+    window.addEventListener("storage", event => {
+      if (event.key === "radar-theme") applyTheme(event.newValue);
+    });
     ${SID_REVIEW_SCRIPT}
 
     function requestHeaders() {
@@ -1169,6 +1239,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     function syncFilterControls() {
       document.querySelectorAll(".filter[data-filter]").forEach((button) => {
         button.classList.toggle("active", button.dataset.filter === state.filter);
+        button.setAttribute("aria-pressed", String(button.dataset.filter === state.filter));
       });
       const secondaryActive = secondaryFilters.has(state.filter);
       const more = $("more-filters");
@@ -1533,7 +1604,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         return;
       }
       list.innerHTML = findings.map((f) => \`
-        <button class="item \${f.id === state.selectedId ? "selected" : ""}" data-id="\${escapeHtml(f.id)}" data-mobile-primary="finding">
+        <button class="item \${f.id === state.selectedId ? "selected" : ""}" data-id="\${escapeHtml(f.id)}" data-mobile-primary="finding" aria-current="\${f.id === state.selectedId}">
           <div class="item-top">
             <div class="item-title">\${escapeHtml(f.displayTitle || f.title)}</div>
             <div class="pill \${f.quality.level}">\${f.quality.level}</div>

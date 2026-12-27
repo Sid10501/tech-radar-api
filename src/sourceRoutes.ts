@@ -56,7 +56,22 @@ export function registerSourceRoutes(
   };
   app.get("/api/lab/inbox", owner, async (_req, reply) => {
     try {
-      return { ...inbox.preview(), budget: currentBudget().summary() };
+      const preview = inbox.preview();
+      const groups = preview.groups.map(group => ({
+        ...group,
+        items: group.items.map(item => {
+          if (item.kind !== "email" || !item.mailbox || !item.gmailId) return item;
+          const account = item.mailbox === "personal"
+            ? process.env.RADAR_GMAIL_PERSONAL
+            : process.env.RADAR_GMAIL_PROFESSIONAL;
+          if (!account || !z.string().email().safeParse(account).success) return item;
+          // Same account-aware permalink Gmail provides for this specific message.
+          const url = "https://mail.google.com/mail/u/?authuser=" +
+            encodeURIComponent(account) + "#all/" + item.gmailId;
+          return { ...item, url };
+        })
+      }));
+      return { ...preview, groups, budget: currentBudget().summary() };
     } catch {
       return reply
         .code(503)

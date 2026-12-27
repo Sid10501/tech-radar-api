@@ -4,11 +4,55 @@ import os from "node:os";
 import path from "node:path";
 import { buildServer } from "../src/server.js";
 import { LabStore } from "../src/lab.js";
+import { SourceInbox, sourceConfig } from "../src/sourceInbox.js";
 import Fastify from "fastify";
 import { registerLabRoutes } from "../src/labRoutes.js";
 const dirs: string[] = [];
 afterEach(() => { delete process.env.AUTH_TOKEN; dirs.splice(0).forEach(dir => fs.rmSync(dir, { recursive: true, force: true })); });
 describe("Community Lab route boundary", () => {
+  it("saves one owner-only experiment per live inbox item without copying the message", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lab-inbox-")); dirs.push(dir);
+    process.env.AUTH_TOKEN = "owner";
+    const store = new LabStore(dir);
+    const sourceInbox = new SourceInbox(path.join(dir, "inbox"), sourceConfig({
+      AUTH_TOKEN: "owner", NEWSLETTER_TOKEN: "b".repeat(40), NEWSLETTER_SENDERS: "updates@example.org",
+    }));
+    const app = buildServer({ labStore: store, sourceInbox });
+    const headers = { authorization: "Bearer owner" };
+    const url = "/api/lab/briefs";
+    const issue = {
+      sender: "updates@example.org", subject: "Newsletter headline", summary: "Newsletter excerpt",
+      receivedAt: new Date().toISOString(), gmailId: "abcd1234abcd1234", mailbox: "personal" as const,
+    };
+    sourceInbox.ingest({ issues: [issue] });
+    const inboxItemId = sourceInbox.preview().groups[0].items[0].id;
+    const payload = {
+      inboxItemId, title: "A small test", problem: "Slow reviews", visibility: "private", workarounds: [],
+      disagreements: [], existingSolutions: [], projectSlug: null, findingIds: [], evidenceIds: [],
+      experiment: { question: "Will it save time?", successCriteria: "Five minutes", status: "planned", result: null, evidenceUrls: [] },
+    };
+    try {
+      expect((await app.inject({ method: "POST", url, payload })).statusCode).toBe(401);
+      expect((await app.inject({ method: "POST", url, headers, payload: { ...payload, inboxItemId: "f".repeat(64) } })).statusCode).toBe(409);
+      const saves = await Promise.all([1, 2].map(() => app.inject({ method: "POST", url, payload, headers })));
+      expect(saves.map(res => res.statusCode).sort()).toEqual([201, 409]);
+      const { brief } = saves.find(res => res.statusCode === 201)!.json();
+      expect(brief).toMatchObject(payload);
+      sourceInbox.dismiss([inboxItemId]);
+      const patch = (fields: object) => app.inject({
+        method: "PATCH", url: url + "/" + brief.id, headers,
+        payload: { ...payload, expectedUpdatedAt: brief.updatedAt, ...fields },
+      });
+      expect((await patch({ visibility: "public" })).statusCode).toBe(400);
+      expect((await patch({ title: "Refined test" })).statusCode).toBe(200);
+      expect((await patch({ title: "Stale" })).statusCode).toBe(409);
+      const lab = (await app.inject({ url: "/api/lab", headers })).body;
+      expect(lab).toContain(inboxItemId);
+      for (const value of [issue.subject, issue.summary, issue.sender, issue.gmailId]) expect(lab).not.toContain(value);
+      const feed = await app.inject({ url: "/api/public/lab" });
+      expect(feed.json()).toEqual({ schemaVersion: 1, evidence: [], briefs: [] });
+    } finally { await app.close(); }
+  });
   it("authenticates review routes, checks current findings, and deduplicates experiment requests", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lab-routes-")); dirs.push(dir);
     const app = Fastify(); const store = new LabStore(dir);

@@ -70,6 +70,7 @@ function detailFixture(finding: ReturnType<typeof findingFixture>) {
 
 function createDashboardHarness(options: {
   initialHistoryState?: unknown;
+  storage?: Pick<Storage, "getItem" | "setItem">;
   queryString?: string;
   mobile?: boolean;
   findingsResponse?: Promise<unknown>;
@@ -144,6 +145,7 @@ function createDashboardHarness(options: {
     return element;
   });
   const document = {
+    documentElement: new FakeElement("html"),
     getElementById(id: string) {
       return elements.get(id) || null;
     },
@@ -222,6 +224,7 @@ function createDashboardHarness(options: {
     history,
     location: { href: "http://dashboard.test/" + (options.queryString ?? ""), search: options.queryString ?? "" },
     navigator: {},
+    localStorage: options.storage,
     URL,
     URLSearchParams,
     fetch: options.fetch || defaultFetch,
@@ -244,6 +247,7 @@ function createDashboardHarness(options: {
     context,
     elements,
     history,
+    setSharedTheme(value: string | null) { listeners.storage?.({ key: "radar-theme", newValue: value }); },
     async evaluate<T>(expression: string): Promise<T> {
       return await vm.runInContext(expression, context);
     },
@@ -266,6 +270,41 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+
+describe("shared Radar rendering", () => {
+  it("uses the public brand, local type and theme-aware native controls", () => {
+    const page = DASHBOARD_HTML([]);
+    expect(page).toContain('href="/radar-fonts.css"');
+    expect(page).toContain('href="https://www.sidharthgrover.com/radar" referrerpolicy="no-referrer"');
+    expect(page).toContain('bwg<span>&gt;</span>');
+    expect(page).toContain("color-scheme: dark");
+    expect(page).toContain("color-scheme: light");
+    expect(page).toContain("prefers-reduced-motion: reduce");
+  });
+
+  it("uses the Lab preference and updates the accessible theme action", async () => {
+    const storage = { getItem: vi.fn(() => "light"), setItem: vi.fn() };
+    const h = createDashboardHarness({ storage });
+    expect(storage.getItem).toHaveBeenCalledWith("radar-theme");
+    const button = h.elements.get("theme-switch")!;
+    expect(button.attributes["aria-label"]).toBe("Switch to dark theme");
+    button.handlers.click({});
+    expect(storage.setItem).toHaveBeenCalledWith("radar-theme", "dark");
+    expect(await h.evaluate("document.documentElement.dataset.theme")).toBe("dark");
+    expect(button.attributes["aria-label"]).toBe("Switch to light theme");
+    h.setSharedTheme("light");
+    expect(await h.evaluate("document.documentElement.dataset.theme")).toBe("light");
+    h.setSharedTheme(null);
+    expect(await h.evaluate("document.documentElement.dataset.theme")).toBe("dark");
+  });
+
+  it("defaults to dark and remains switchable when saved settings are unavailable", async () => {
+    const h = createDashboardHarness();
+    expect(await h.evaluate("document.documentElement.dataset.theme")).toBe("dark");
+    h.elements.get("theme-switch")!.handlers.click({});
+    expect(await h.evaluate("document.documentElement.dataset.theme")).toBe("light");
+  });
+});
 
 describe("dashboard reason presentation", () => {
   it("treats triage prefixes and case as presentation-only", () => {

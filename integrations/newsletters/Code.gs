@@ -20,6 +20,8 @@ function syncNewsletters() {
       !/^[\x21-\x7e]{32,}$/.test(token)) {
     throw new Error("Check the HTTPS RADAR_URL and NEWSLETTER_TOKEN Script Properties.");
   }
+  const mailbox = props.getProperty("RADAR_MAILBOX");
+  if (mailbox && !["personal","professional"].includes(mailbox)) throw new Error("Unknown RADAR_MAILBOX");
   const issues = [];
   const seen = new Set();
   visitNewsletters_(senders, (sender, receivedAt, id) => {
@@ -41,7 +43,8 @@ function syncNewsletters() {
     // Some senders use the same mailbox for sign-in and account messages.
     if (/^(?:re|fw|fwd):|\b(?:password|verification code|security alert|sign[- ]?in|one[- ]time|magic link|reset your|receipt for|payment confirmation|your account|your order|your subscription|bearer\s+|(?:token|secret|api[ _-]?key)\s*[:=])/i.test(subject + " " + summary)) return;
     seen.add(key);
-    issues.push({sender, subject, summary, receivedAt});
+    const reference = mailbox && /^[0-9a-f]{12,20}$/i.test(id) ? {gmailId: id, mailbox} : {};
+    issues.push({sender, subject, summary, receivedAt, ...reference});
     return issues.length === 50;
   });
   for (let i = 0; i < issues.length; i += 20) {

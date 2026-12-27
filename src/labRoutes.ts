@@ -7,7 +7,8 @@ import { getAiMemoryDir } from "./findings.js";
 import { LAB_DASHBOARD_HTML } from "./labDashboard.js";
 
 export function registerLabRoutes(app: FastifyInstance, store: LabStore, authorized: (request: any) => boolean, capture = captureDiscussion,
-  currentFinding: (id: string) => Promise<{ title: string; summary: string } | null> = async () => null) {
+  currentFinding: (id: string) => Promise<{ title: string; summary: string } | null> = async () => null,
+  hasInboxItem?: (id: string) => boolean) {
   const owner = async (request: any, reply: any) => {
     if (!authorized(request)) return reply.code(401).send({ error: "Owner authentication required. Configure AUTH_TOKEN and unlock this browser." });
   };
@@ -66,7 +67,7 @@ export function registerLabRoutes(app: FastifyInstance, store: LabStore, authori
     finally { capturing = false; }
   });
   app.post("/api/lab/briefs", { preHandler: owner }, async (request, reply) => {
-    try { return reply.code(201).send({ brief: store.createBrief(request.body) }); }
+    try { return reply.code(201).send({ brief: store.createBrief(request.body, hasInboxItem) }); }
     catch (error) { return failure(reply, error); }
   });
   app.patch<{ Params: { id: string } }>("/api/lab/briefs/:id", { preHandler: owner }, async (request, reply) => {

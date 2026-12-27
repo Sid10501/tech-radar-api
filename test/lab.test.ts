@@ -9,6 +9,37 @@ afterEach(() => { vi.restoreAllMocks(); dirs.splice(0).forEach(dir => fs.rmSync(
 const evidence = { id: "github:example", source: "github" as const, url: "https://github.com/a/b/issues/1", title: "Late frames missing", body: "A private raw source body", comments: [], retrievedAt: "2026-09-12T00:00:00.000Z", status: "ok" as const, warnings: [] };
 const input = { title: "Cover the full video", problem: "Late visual facts are missed", workarounds: [], disagreements: [], existingSolutions: [], projectSlug: "tech-radar", findingIds: [], evidenceIds: [evidence.id], experiment: { question: "Do late frames survive?", successCriteria: "Recover the final labeled frame", status: "planned", result: null, evidenceUrls: [] }, visibility: "private" };
 describe("Community Lab records", () => {
+  it("binds a private experiment to one real inbox item and preserves its origin across edits", () => {
+    const { db, dir } = store();
+    db.saveEvidence(evidence);
+    const inboxItemId = "a".repeat(64);
+    const draft = { ...input, evidenceIds: [], inboxItemId };
+    const exists = (id: string) => id === inboxItemId;
+    for (const invalid of ["A".repeat(64), "a".repeat(63), "g".repeat(64), "a".repeat(65), null]) {
+      expect(BriefInputSchema.safeParse({ ...draft, inboxItemId: invalid }).success).toBe(false);
+    }
+    expect(() => db.createBrief(draft)).toThrow(/unavailable/);
+    expect(() => db.createBrief({ ...draft, body: "Raw email" }, exists)).toThrow();
+    expect(() => db.createBrief({ ...draft, evidenceIds: ["missing"] }, exists)).toThrow(/evidence/i);
+    expect(() => db.createBrief({ ...input, visibility: "public", inboxItemId }, exists)).toThrow(/stay private/);
+    expect(() => db.createBrief({ ...input, findingIds: ["signal.md"], evidenceIds: [] }, exists)).toThrow(/ordinary brief/i);
+    const created = db.createBrief(draft, exists);
+    expect(() => new LabStore(dir).createBrief(draft, exists)).toThrow(/already has/);
+    for (const change of [input, { ...input, visibility: "public" }, { ...draft, inboxItemId: "b".repeat(64) }]) {
+      expect(() => db.updateBrief(created.id, change, created.updatedAt)).toThrow(/inbox origin/i);
+    }
+    expect(() => db.updateBrief(created.id, { ...input, inboxItemId, visibility: "public" }, created.updatedAt)).toThrow(/stay private/);
+    const other = db.createBrief(input);
+    expect(() => db.updateBrief(other.id, draft, other.updatedAt)).toThrow(/inbox origin/i);
+    const saved = db.updateBrief(created.id, { ...draft, findingIds: ["signal.md"] }, created.updatedAt);
+    expect(() => db.recordBurndown("signal.md", { title: "Bot", summary: "" }, {
+      expectedUpdatedAt: null, question: "Question", successCriteria: "Pass", status: "failed",
+      result: "Failed", evidenceUrl: "https://example.org/proof",
+    })).toThrow(/changed/i);
+    expect(db.read().briefs.find(brief => brief.id === created.id)).toEqual(saved);
+    expect(db.read().reviews).toEqual([]);
+    expect(db.publicFeed()).toEqual({ schemaVersion: 1, evidence: [], briefs: [] });
+  });
   it.each(["workarounds", "findingIds", "evidenceIds"])("bounds validation work for oversized %s collections", (field) => {
     const result = BriefInputSchema.safeParse({ ...input, [field]: Array(1000).fill(null) });
     expect(result.success).toBe(false);
