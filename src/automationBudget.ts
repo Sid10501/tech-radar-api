@@ -6,6 +6,7 @@ import { z } from "zod";
 
 const ledgerSchema = z
   .object({
+    recovery: z.number().int().nonnegative().default(0),
     ideas: z.number().int().nonnegative(),
     x: z.number().int().nonnegative(),
     github: z.number().int().nonnegative(),
@@ -44,7 +45,7 @@ export class AutomationBudget {
       return ledgerSchema.parse(JSON.parse(fs.readFileSync(file, "utf8")));
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT")
-        return { ideas: 0, x: 0, github: 0 };
+        return { recovery: 0, ideas: 0, x: 0, github: 0 };
       throw new BudgetError();
     }
   }
@@ -55,7 +56,7 @@ export class AutomationBudget {
       ? Math.min(2000, Number(this.limit))
       : 0;
     const holds = this.read(month);
-    const reserved = holds.ideas + holds.github + holds.x;
+    const reserved = holds.ideas + holds.github + holds.x + holds.recovery;
     return {
       month,
       limit,
@@ -87,7 +88,7 @@ export class AutomationBudget {
   }
 
   reserveClaude(
-    kind: "github" | "ideas",
+    kind: "github" | "ideas" | "recovery",
     model: string,
     request: { max_tokens: number },
   ) {

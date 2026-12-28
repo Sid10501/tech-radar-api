@@ -331,6 +331,40 @@ describe("dashboard HTML", () => {
     expect(html.match(/<summary>OCR text<\/summary>(.*?)<\/details>/s)?.[1]).not.toContain('MODEL ONLY');
     expect(html.match(/<summary>Transcript<\/summary>(.*?)<\/details>/s)?.[1]).not.toContain('MODEL ONLY');
   });
+  it("reviews saved slides without a finding and starts private research only on an explicit click", async () => {
+    const h = createDashboardHarness();
+    await vi.waitFor(async () => expect(await h.evaluate("state.loading")).toBe(false));
+    const row = { id: "archive-1", title: "Saved <post>", failureDate: "2026-11-01", failure: "Provider credits",
+      caption: "Caption", sourceUrl: "https://example.org", evidenceHash: "archive-hash",
+      slides: [{ index: 4, topic: "Topic", text: "<script>example</script>" }] };
+    Object.assign(h.context, { row });
+    const html = await h.evaluate<string>(`state.privateUnlocked = true; state.filter = "recovery"; state.findings = [];
+      state.savedRecoveries = [row]; state.filterCounts.recovery = 1; renderList(); $("finding-list").innerHTML`);
+    expect(html).toContain("Saved &lt;post&gt;");
+    expect(html).toContain("&lt;script&gt;example&lt;/script&gt;");
+    const handlers = new Map<string, () => Promise<void>>();
+    const control = (name: string) => ({ textContent: "", disabled: false,
+      addEventListener: (event: string, handler: () => Promise<void>) => handlers.set(name + event, handler) });
+    const result = control("result"), retry = control("retry"), check = control("check");
+    const card = { ...control("card"), open: true, querySelector: (sel: string) =>
+      sel === "[data-private-result]" ? result : sel === "[data-check-result]" ? check : retry };
+    const fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ attempt: null }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ attempt: { status: "completed", evidenceHash: row.evidenceHash, result: "<private>" } }) })
+      .mockResolvedValueOnce({ ok: false, json: async () => ({ error: "Private error" }) });
+    Object.assign(h.context, { card, fetch, crypto: { randomUUID: () => "action-uuid" } });
+    await h.evaluate("bindSavedRecovery(card, row)");
+    expect(fetch).not.toHaveBeenCalled();
+    handlers.get("cardtoggle")!();
+    await vi.waitFor(() => expect(result.textContent).toContain("No private research result"));
+    expect(fetch.mock.calls[0][1].method).toBeUndefined();
+    await handlers.get("retryclick")!();
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ actionId: "action-uuid", evidenceHash: "archive-hash" });
+    expect(result.textContent).toContain("<private>");
+    await handlers.get("checkclick")!();
+    expect(result.textContent).toContain("Private error");
+    expect(await h.evaluate("state.privateUnlocked = false; savedRecoveryCards()")).toBe("");
+  });
+
   it("uses the private recovery order and displays evidence only in owner view", async () => {
     const harness = createDashboardHarness();
     await harness.settle();

@@ -1,3 +1,5 @@
+import { registerRecoveryResearch } from "./recoveryResearchRoutes.js";
+import { RecoveryResearchStore } from "./recoveryResearch.js";
 import { registerRadarFonts } from "./radarFonts.js";
 import { hasRedactedUrlCredentials } from "./urlPrivacy.js";
 import { readStillFailing, type FailureReason } from "./failedRuns.js";
@@ -16,6 +18,7 @@ import { IdeaAgent, archiveCandidates, ideaMode, planIdea } from "./ideaAgent.js
 import { labStateDirectory } from "./automationBudget.js";
 import { SourceInbox, sourceConfig } from "./sourceInbox.js";
 import { projectResearch } from "./projectResearch.js";
+import { listSavedRecoveries } from "./savedRecoveries.js";
 import { registerSourceRoutes } from "./sourceRoutes.js";
 import { registerIdeaRoutes } from "./ideaRoutes.js";
 import { LabStore } from "./lab.js";
@@ -317,6 +320,8 @@ export function buildServer(dependencies: { callbackEvents?: EventReservationSto
       await ensureAiMemoryCheckout();
       return projectResearch(getAiMemoryDir(), sourceInbox, labStore.read());
     } : undefined);
+  registerRecoveryResearch(app, new RecoveryResearchStore(path.join(labDirectory, "recovery-research")), isOwnerAuthorized,
+    async () => { await ensureAiMemoryCheckout(); return listSavedRecoveries(getAiMemoryDir()); });
   registerIdeaRoutes(app, ideas, labStore, isOwnerAuthorized, ensureAiMemoryCheckout);
   registerLabRoutes(app, labStore, isOwnerAuthorized, dependencies.captureDiscussion,
     async id => { await ensureAiMemoryCheckout(); const detail = getFindingDetail(id); return detail ? { title: detail.finding.title, summary: detail.finding.summary } : null; },
@@ -620,14 +625,16 @@ export function buildServer(dependencies: { callbackEvents?: EventReservationSto
     return { findings: listClusteredFindings() };
   });
 
-  app.get("/api/audit", { preHandler: authMiddleware }, async (request) => {
+  app.get("/api/audit", { preHandler: authMiddleware }, async (request, reply) => {
     await ensureAiMemoryCheckout();
     const findings = listClusteredFindings();
     const filters = filterCounts(findings);
     const audit = auditFindings(findings);
     if (!isOwnerAuthorized(request)) return { audit, filters };
     const recovery = recoveryQueue(findings, labStore.read().reviews);
-    return { audit, filters: { ...filters, recovery: recovery.length }, recovery };
+    const savedRecoveries = listSavedRecoveries(getAiMemoryDir());
+    reply.header("Cache-Control", NO_STORE_CACHE_CONTROL);
+    return { audit, filters: { ...filters, recovery: recovery.length + savedRecoveries.length }, recovery, savedRecoveries };
   });
 
   app.post<{ Params: { id: string } }>(
