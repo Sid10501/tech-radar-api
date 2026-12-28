@@ -35,6 +35,8 @@ interface TelegramMessage {
   from?: { id?: number };
   text?: string;
   caption?: string;
+  entities?: unknown;
+  caption_entities?: unknown;
   video?: TelegramFile;
   document?: TelegramFile;
   animation?: TelegramFile;
@@ -85,6 +87,24 @@ export function parseTelegramIntake(message: Pick<TelegramMessage, "text" | "cap
   return { url: text.match(URL_RE)?.[0]?.replace(/[),.;]+$/, ""), intent, text };
 }
 
+function embeddedVideoLinks(message: TelegramMessage): string[] {
+  const entities = message.text == null ? message.caption_entities : message.entities;
+  if (!Array.isArray(entities)) return [];
+  const urls = new Set<string>();
+  for (const entity of entities) {
+    if (entity?.type !== "text_link" || typeof entity.url !== "string") continue;
+    const url = entity.url;
+    if (url.length > 2048 || /\s/.test(url)) continue;
+    try {
+      const host = new URL(url).hostname;
+      if (/(^|\.)(?:youtube\.com|youtu\.be|instagram\.com|tiktok\.com|twitter\.com|x\.com)$/.test(host)) {
+        urls.add(url);
+      }
+    } catch { /* malformed entity */ }
+  }
+  return [...urls];
+}
+
 export async function handleTelegramUpdate(update: Record<string, unknown>, deps: TelegramDependencies = {}): Promise<void> {
   const message = update["message"] as TelegramMessage | undefined;
   if (!message) return;
@@ -110,6 +130,17 @@ export async function handleTelegramUpdate(update: Record<string, unknown>, deps
     return;
   }
 
+  const media = telegramMedia(message);
+  const embedded = media ? [] : embeddedVideoLinks(message);
+  if (embedded.length) {
+    if (/^\/(?:batch|retry)/i.test(intake.text) || embedded.length > 1 || (intake.url && intake.url !== embedded[0])) {
+      return send(chatId, "Nothing queued. Paste the links as plain text. " + BATCH_HELP);
+    }
+    const target = embedded[0]!;
+    if (!await batchKey(target)) return send(chatId, "Nothing queued. Please paste a public video link.");
+    intake.url = target;
+  }
+
   const batch = intake.text.match(/^\/batch(?:@\w+)?(?:\s|$)/i);
   if (batch) {
     // A group allowlist alone grants every member access. For batches, require
@@ -123,7 +154,6 @@ export async function handleTelegramUpdate(update: Record<string, unknown>, deps
   // A mistyped batch must never fall through to ordinary single-link intake.
   if (/^\/batch/i.test(intake.text)) return send(chatId, "Nothing queued. " + BATCH_HELP);
 
-  const media = telegramMedia(message);
   if (!media && (intake.text.match(/https?:\/\/[^\s]+/gi)?.length ?? 0) > 1) {
     return send(chatId, "Nothing queued. Send one link at a time for routing overrides or retries. " + BATCH_HELP);
   }

@@ -14,18 +14,21 @@ import { childRepo, isGithubChild, inboxUrlKey, parseInboxLine, rowRunId, immedi
 import type { AiMemoryRepoOptions, InboxRow } from "./git.js";
 import { enrichLinksFromExtract } from "./linkEnrichment.js";
 import { extractTextWithVision } from "./visionOcr.js";
-import { visualEvidence } from "./videoEvidence.js";
+import { evidencePrefix, splitEvidenceText, visualEvidence } from "./videoEvidence.js";
 import { hasVideoFrames, withVideoReading, videoReadingText, type VideoReadingResult } from './videoReading.js';
 import type { ExtractResult } from "./extract.js";
 import { childArtifactInboxRows } from "./lib/linkedArtifactIntake.js";
 import {
   canonicalizeSocialUrl,
   classifySocialVideo,
+  marketSignalText,
+  isEarningsWatchlist,
+  withoutContextSharing,
   type SocialVideoClassification,
   type SocialVideoIntent,
   type SocialVideoModelClassifier,
 } from "./socialVideoRouting.js";
-import { SocialVideoEvidenceV1Schema, type SocialVideoEvidenceV1 } from "./schemas/socialVideoEvidence.js";
+import { MAX_SOURCE_TITLE_LENGTH, SocialVideoEvidenceV1Schema, type SocialVideoEvidenceV1 } from "./schemas/socialVideoEvidence.js";
 import { StockBotClient, type StockBotSubmission } from "./stockbotClient.js";
 import { stockBotErrorText, type StockBotCompletionEvent } from "./stockbotCallback.js";
 import { extractLocalMedia } from "./localMedia.js";
@@ -323,7 +326,7 @@ export async function withVisionFallback(
   if (!vision.text) {
     return warnings.length ? { ...extractResult, extraction_warnings: warnings } : extractResult;
   }
-  const boundedVisionText = vision.text.trim().slice(0, 4_000);
+  const boundedVisionText = evidencePrefix(vision.text.trim(), 4_000);
   if (vision.text.trim().length > boundedVisionText.length) warnings.push("vision OCR truncated to 4000 characters");
   return {
     ...extractResult,
@@ -677,7 +680,7 @@ async function executeRegisteredPipeline(run: Run, opts: RunPipelineOptions): Pr
             original.financeHandoffCompleted = true;
             const originalTerminalStatus = stockBotTerminalRunStatus(submission);
             if (originalTerminalStatus) {
-              original.status = originalTerminalStatus;
+              original.status = originalTerminalStatus === "processed" ? completedFinanceStatus(original) : originalTerminalStatus;
               original.finishedAt = new Date().toISOString();
             } else if (!["processed", "partial", "failed", "skipped", "needs_review"].includes(original.status)) {
               original.status = "downstream_pending";
@@ -802,6 +805,15 @@ export function stockBotTerminalRunStatus(submission: Pick<StockBotSubmission, "
   return undefined;
 }
 
+// StockBot can complete only the finance branch. Older INBOX rows may
+// preserve the sanitized branch error without the richer run metadata.
+function completedFinanceStatus(run: Run): "partial" | "processed" {
+  const technologyFailed = run.classification?.category === "mixed" && run.processedBranches
+    ? !run.processedBranches.includes("technology")
+    : run.error?.startsWith("Technology branch failed (");
+  return technologyFailed ? "partial" : "processed";
+}
+
 export function mergeRunStatus(current: Run["status"], proposed: Run["status"]): Run["status"] {
   const terminal = new Set<Run["status"]>(["processed", "partial", "needs_review", "failed", "skipped"]);
   if (terminal.has(current) && ["pending", "running", "awaiting_media", "downstream_pending"].includes(proposed)) return current;
@@ -839,7 +851,7 @@ function routedFailureSummary(branch: string, message: string, stage: string): s
   if (/credit balance is too low|insufficient[ _-]credits?|out of credits/i.test(message)) return "Technology branch failed (insufficient provider credits)";
   if (/insufficient_quota|rate_limit_error/i.test(message)) return "Technology branch failed (provider quota or rate limit)";
   if (/overloaded|\b5\d\d\b.*"type":"error"|api_error|Connection error/i.test(message)) return "Technology branch failed (provider overloaded or unavailable)";
-  if (/did not return valid JSON|iteration budget|returned no text content|exceeded \d+ iterations/i.test(message)) return "Technology branch failed (agent did not produce a valid answer)";
+  if (/did not return valid JSON|iteration budget|returned no text content|exceeded \d+ iterations/i.test(message)) return `Technology branch failed (${stage} agent did not produce a valid answer)`;
   if (/^GitHub|github\.com|GitHub API/i.test(message)) return "Technology branch failed (GitHub lookup error)";
   return `Technology branch failed (${stage})`;
 }
@@ -881,6 +893,12 @@ export async function routeEnrichedExtract(
   return result;
 }
 
+function boundedSourceTitle(title: string | null | undefined): string | undefined {
+  if (title == null || title.length <= MAX_SOURCE_TITLE_LENGTH) return title ?? undefined;
+  const prefix = evidencePrefix(title, MAX_SOURCE_TITLE_LENGTH);
+  return prefix.trim() ? prefix : undefined;
+}
+
 export function buildSocialVideoEvidence(input: {
   extract: ExtractResult;
   classification: SocialVideoClassification;
@@ -910,7 +928,22 @@ export function buildSocialVideoEvidence(input: {
     caption: input.extract.caption ?? undefined,
     visualText: input.extract.visual_text ?? undefined,
     corroboratingText: [input.extract.caption, transcriptText].filter(Boolean).join("\n"),
+    category: input.classification.category,
+    speech: input.extract.transcript_source === "whisper" || input.extract.transcript_source === "subs"
+      ? transcriptSegments.map(segment => segment.text).join(" ") : undefined,
   }).slice(0, 10);
+  const claimGroups = securities.map((security) => {
+    const matching = sources.filter((source) => securities.length === 1 || sourceMatchesSecurity(source.text, security));
+    const chunks = matching.flatMap((source) => splitEvidenceText(source.text).map((text) => ({ ...source, text })));
+    return sampleEvenly(chunks, 100);
+  });
+  // A single caption can count toward the aggregate limit for several securities.
+  let claims = claimGroups;
+  let limit = 100;
+  while (limit > 2 && claims.flat().reduce((n, claim) => n + claim.text.length, 0) > 100_000) {
+    limit -= 1;
+    claims = claimGroups.map((group) => sampleEvenly(group, limit));
+  }
   const publishedAt = normalizePublishedAt(input.extract.upload_date);
   const uploaded = new URL(input.canonicalUrl).hostname === "uploads.invalid";
   const contractUrl = uploaded ? `https://internal.invalid/tech-radar-upload/${encodeURIComponent(input.runId)}` : input.extract.url;
@@ -924,7 +957,7 @@ export function buildSocialVideoEvidence(input: {
       canonicalUrl: contractCanonicalUrl,
       platform: uploaded ? "upload" : input.extract.platform,
       externalId: uploaded ? input.runId : externalIdFromUrl(input.canonicalUrl),
-      title: input.extract.title ?? undefined,
+      title: boundedSourceTitle(input.extract.title),
       creator: input.extract.creator ?? undefined,
       publishedAt,
       durationSeconds,
@@ -937,9 +970,9 @@ export function buildSocialVideoEvidence(input: {
     visualTexts: visualEvidence(input.extract),
     extraction: { methods: [...methods], warnings: input.extract.extraction_warnings ?? [] },
     financeClaims: {
-      securities: securities.map((security) => ({
+      securities: securities.map((security, index) => ({
         ...security,
-        claims: sampleEvenly(sources.filter((source) => securities.length === 1 || sourceMatchesSecurity(source.text, security)), 100).map((source) => ({
+        claims: claims[index].map((source) => ({
           text: source.text,
           confidence: 0.5,
           ...(source.startMs !== undefined && source.endMs !== undefined ? { startMs: source.startMs, endMs: source.endMs } : {}),
@@ -950,10 +983,7 @@ export function buildSocialVideoEvidence(input: {
 }
 
 function buildUntimedTranscriptSegments(text: string, durationMs: number): Array<{ startMs: number; endMs: number; text: string }> {
-  const chunks: string[] = [];
-  for (const block of splitClaimBlocks(text)) {
-    for (let offset = 0; offset < block.length; offset += 4_000) chunks.push(block.slice(offset, offset + 4_000));
-  }
+  const chunks = splitClaimBlocks(text).flatMap(splitEvidenceText);
   return chunks.map((chunk, index) => ({
     startMs: Math.round(durationMs * index / Math.max(1, chunks.length)),
     endMs: Math.round(durationMs * (index + 1) / Math.max(1, chunks.length)),
@@ -963,8 +993,7 @@ function buildUntimedTranscriptSegments(text: string, durationMs: number): Array
 
 function boundTranscriptSegments(values: Array<{ startMs: number; endMs: number; text: string }>): Array<{ startMs: number; endMs: number; text: string }> {
   let retained = sampleEvenly(values.flatMap((segment) => {
-    const text = segment.text.trim();
-    return Array.from({ length: Math.ceil(text.length / 4_000) }, (_, index) => ({ ...segment, text: text.slice(index * 4_000, (index + 1) * 4_000) })).filter((item) => item.text);
+    return splitEvidenceText(segment.text.trim()).map((text) => ({ ...segment, text }));
   }), 3_600);
   while (retained.reduce((total, segment) => total + segment.text.length, 0) > 120_000 && retained.length > 1) {
     retained = sampleEvenly(retained, Math.ceil(retained.length / 2));
@@ -977,19 +1006,37 @@ function sampleEvenly<T>(values: T[], limit: number): T[] {
   return Array.from({ length: limit }, (_, index) => values[Math.round(index * (values.length - 1) / (limit - 1))]);
 }
 
-function extractSecurityMentions(sources: Array<{ text: string }>, context?: { visualText?: string; corroboratingText?: string; caption?: string }): Array<{
+function extractSecurityMentions(rawSources: Array<{ text: string }>, context: {
+  visualText?: string;
+  corroboratingText?: string;
+  caption?: string;
+  category: SocialVideoClassification["category"];
+  speech?: string;
+}): Array<{
   symbol?: string;
   exchange?: string;
   companyName?: string;
   assetType: "stock" | "etf" | "unsupported";
   confidence: number;
 }> {
+  // Keep raw captions, speech and OCR intact. These masks apply only to mention detection.
+  const software = rawSources.some(({ text }) => /\b(?:github|software|developer tools?|python|typescript|keyboard shortcuts?|open[- ]source)\b/i.test(text));
+  const sources = rawSources.map(({ text }) => {
+    const signal = withoutContextSharing(text);
+    return { text: software ? signal
+      .replace(/\bstock[- ]+(?:footage|photos?|images?|videos?)\b/gi, " ")
+      .replace(/\bshare this with\b|\bshares (?:modern |personal )?security (?:tips|practices|preferences)\b/gi, " ")
+      : signal };
+  });
   const text = sources.map((source) => source.text).join("\n");
   const bySymbol = new Map<string, { symbol: string; exchange?: string; companyName?: string; assetType: "stock" | "etf" | "unsupported"; confidence: number }>();
-  for (const source of sources) {
+  for (const source of rawSources) {
+    const signal = marketSignalText(source.text)
+      .replace(/(?:\b(?:ctrl|control|cmd|command)\b|⌘)\s*\+?\s*\$[FV](?![\w-]|\.\w)/gi, " ")
+      .replace(/\bpress\s+\$(?:F\s+to\s+find|V\s+to\s+paste)\b/gi, " ");
     const matches = [
-      ...source.text.matchAll(/\$([A-Z][A-Z0-9.-]{0,9})\b/g),
-      ...source.text.matchAll(/\b(NASDAQ|NYSE|TSX|ASX|LSE)\s*:\s*([A-Z][A-Z0-9.-]{0,9})\b/g),
+      ...signal.matchAll(/\$([A-Z][A-Z0-9.-]{0,9})\b/g),
+      ...signal.matchAll(/\b(NASDAQ|NYSE|TSX|ASX|LSE)\s*:\s*([A-Z][A-Z0-9.-]{0,9})\b/g),
     ];
     for (const match of matches) {
       const symbol = (match[2] ?? match[1]).toUpperCase();
@@ -1016,17 +1063,53 @@ function extractSecurityMentions(sources: Array<{ text: string }>, context?: { v
     ];
     for (const { match, assetType } of mentions) {
       const companyName = match[1].trim();
+      // "NASDAQ: AAPL stock" and "NASDAQ: QQQ ETF" also match the name patterns.
+      // Only suppress an exact ticker already identified independently.
+      if (bySymbol.has(companyName.replace(/\s+ETF$/, ""))) continue;
       const normalized = normalizeSecurityName(companyName);
       const index = match.index ?? 0;
       const before = source.text.slice(0, index);
       const after = source.text.slice(index + match[0].length);
       const adjacentSymbol = /(?:\$[A-Z][A-Z0-9.-]{0,9}|(?:NASDAQ|NYSE|TSX|ASX|LSE)\s*:\s*[A-Z][A-Z0-9.-]{0,9})\s*$/.test(before)
         || /^\s*(?:\(\s*[A-Z][A-Z0-9.-]{0,9}\s*\)|(?:[-–—]\s*)?\$[A-Z][A-Z0-9.-]{0,9}\b|(?:NASDAQ|NYSE|TSX|ASX|LSE)\s*:\s*[A-Z][A-Z0-9.-]{0,9}\b)/.test(after);
-      if (adjacentSymbol || /^(?:This|The|A|An|Company)\b/i.test(companyName) || resolvedNames.has(normalized)) continue;
+      if (adjacentSymbol || /^(?:This|The|A|An|Company)\b/i.test(companyName) || /^(?:Their|Its|Our|Your|My|His|Her|First|Second|Third|Fourth|Fifth|Next|Last|Final|Another|Each)$/i.test(companyName) || resolvedNames.has(normalized)) continue;
       named.set(normalized, { companyName, assetType, confidence: 0.3 });
     }
   }
-  if (bySymbol.size === 0 && named.size === 0 && /\b(?:stock|shares?|security|company|investment)\b/i.test(text)) {
+  const marketContext = /\b(?:stocks?|shares?|invest(?:ing|ment|ors?)?|ETF|dividends?|earnings|price target|market cap|NYSE|NASDAQ|bullish|bearish)\b/i.test(text);
+  // Standalone legal names corroborated by speech are review candidates, never ticker mappings.
+  if (context.visualText && context.speech && (context.category === "finance" || (context.category === "mixed" && marketContext))) {
+    const spoken = new Set(normalizeSecurityName(context.speech).split(" "));
+    const known = new Set([...resolvedNames, ...named.keys()].map(name => name.split(" ")[0]));
+    const lines = context.visualText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    for (const [index, companyName] of lines.entries()) {
+      if (bySymbol.size + named.size >= 10) break;
+      const match = /^([A-Z][a-zA-Z]{3,29})(?: [A-Z][A-Za-z&.'-]{1,24}){0,4} (?:Inc|Corp|Corporation|Ltd|Limited|PLC)\.?$/.exec(companyName);
+      if (!match) continue;
+      const first = match[1].toLowerCase();
+      if (!spoken.has(first) || known.has(first) || bySymbol.has(first.toUpperCase())) continue;
+      if (/^(?:company|group|global|first|capital|united|american|technology|software|investment|holdings|market)$/.test(first)) continue;
+      if (/^(?:\$|(?:NASDAQ|NYSE|TSX|ASX|LSE)\s*:\s*)[A-Z][A-Z0-9.-]{0,9}$/.test(lines[index + 1] ?? "")) continue;
+      known.add(first);
+      named.set(normalizeSecurityName(companyName), { companyName, assetType: "stock", confidence: 0.3 });
+    }
+  }
+  // A spoken slot and a matching caption tag can nominate an issuer for
+  // review. Never promote OCR or infer a ticker from a brand name.
+  if (bySymbol.size === 0 && context.speech && context.caption &&
+      (context.category === "finance" || context.category === "mixed") &&
+      isEarningsWatchlist(context.speech)) {
+    const tags = new Set([...context.caption.matchAll(/(?:^|\s)#([A-Za-z]{4,30})\b/g)].map(m => m[1].toLowerCase()));
+    const slots = /\b[Ss]tock(?:['’]s|(?: to watch(?: out for)?)? is)\s+([A-Z][A-Za-z]{3,29})\b/g;
+    for (const match of context.speech.matchAll(slots)) {
+      const companyName = match[1];
+      const key = companyName.toLowerCase();
+      if (!tags.has(key) || /^(?:earnings|stocks?|their|this|next|watch|today|tomorrow|bullish|bearish|trading|investing|finance|market|growth|price|revenue|investment|dividend|down)$/i.test(key)) continue;
+      if (named.size >= 10 || [...named.keys()].some(n => n.split(" ")[0] === key)) continue;
+      named.set(key, { companyName, assetType: "stock", confidence: 0.3 });
+    }
+  }
+  if (bySymbol.size === 0 && named.size === 0 && (!software || marketContext) && /\b(?:stock|shares?|security|company|investment)\b/i.test(text)) {
     return [{ assetType: /\bETF\b/i.test(text) ? "etf" : "stock", confidence: 0.2 }];
   }
   return [...bySymbol.values(), ...named.values()];
@@ -1111,7 +1194,7 @@ export async function applyStockBotCompletion(event: StockBotCompletionEvent): P
     if (!run || run.downstreamAnalysisId !== event.analysisId) return undefined;
     run.downstreamStatus = event.status;
     run.downstreamDetailUrl = event.detailUrl ?? detailUrlFor(event.analysisId);
-    if (event.status === "completed") run.status = "processed";
+    if (event.status === "completed") run.status = completedFinanceStatus(run);
     else if (event.status === "partial") run.status = "partial";
     else if (event.status === "canceled") {
       run.status = "skipped";

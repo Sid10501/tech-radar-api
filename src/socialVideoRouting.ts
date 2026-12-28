@@ -13,14 +13,44 @@ export interface SocialVideoClassification {
 }
 export type SocialVideoModelClassifier = (extract: ExtractResult) => Promise<SocialVideoClassification>;
 
+// Filter file extensions and OCR of a copy/paste/select-all shortcut row only
+// during classification and ticker recognition. Preserve the original evidence.
+export function marketSignalText(text: string): string {
+  return text
+    .replace(/\b[\w-]+\.tsx\b(?!\s*:\s*[A-Z])/g, " ")
+    .replace(/(?:\b[38]{1,2}|⌘)C\s*\/\s*\$V\s*\/\s*(?:[38]{1,2}|⌘)A\b/g, " ");
+}
+
+const CASHTAG = /\$[A-Z]{1,6}\b/;
+export function isEarningsWatchlist(text: string): boolean {
+  return /\bstocks? to watch(?: out for)?\b/i.test(text) && /\bearnings\b/i.test(text);
+}
+
 const FINANCE_SIGNALS = [
-  /\$[A-Z]{1,6}\b/,
+  CASHTAG,
   /\b(?:stock|shares?|ticker|earnings|price target|dividend|market cap|bullish|bearish|buy|sell|portfolio|ETF)\b/i,
   /\b(?:NYSE|NASDAQ|TSX|ASX|LSE)\b/i,
 ];
 const TECHNOLOGY_SIGNALS = [
+  /\b(?:Google\s+)?Antigravity\s+(?:agent\s+)?skills?\b/i,
   /\b(?:github|open[- ]source|SDK|API|framework|repository|developer tool|software|library|package|npm|python|typescript)\b/i,
 ];
+
+// Here "share" is a verb. Keep any other market terms and explicit symbols intact.
+export function withoutContextSharing(text: string): string {
+  return text.replace(/(?<!\$)\bshares?(?=[ \t]+(?:(?:agent|session|project|conversation)[ \t]+)?(?:context|memory)\b)/gi, " ");
+}
+
+// Only mask the incidental phrase. A ticker or market term elsewhere still routes to StockBot.
+function withoutIncidentalFinancePhrases(text: string): string {
+  return withoutContextSharing(text)
+    .replace(/\bstock[- ]+(?:footage|photos?|images?|videos?)\b/gi, " ")
+    .replace(/\bshare +(?:this|it) +(?:with|post|video|reel|link|tool)\b/gi, " ")
+    .replace(/\bshares +(?:(?:modern|personal) +)?security +(?:tips|practices|preferences)\b/gi, " ")
+    .replace(/\bwhat +you +sell(?=\s*(?:[.,!?]|$))/gim, " ")
+    .replace(/\b(?:buy(?: +or +sell)?|sell) +(?:(?:a|the|this|your) +)?(?:products?|software|tools?|courses?|services?)\b/gi, " ")
+    .replace(/\b(?:developer|design|coding) +portfolio\b/gi, " ");
+}
 
 export function canonicalizeSocialUrl(rawUrl: string): string {
   const parsed = new URL(rawUrl);
@@ -59,13 +89,14 @@ export async function classifySocialVideo(
   fallback: SocialVideoModelClassifier = classifyWithRouterModel,
 ): Promise<SocialVideoClassification> {
   if (intent !== "auto") return { category: intent, confidence: 1, reasons: [`explicit ${intent} intent`] };
-  const combined = [extract.title, extract.caption, extract.transcript, extract.visual_text, videoReadingText(extract), ...(extract.hashtags ?? [])]
+  const combined = marketSignalText([extract.title, extract.caption, extract.transcript, extract.visual_text, videoReadingText(extract), ...(extract.hashtags ?? [])]
     .filter(Boolean)
-    .join("\n");
-  const finance = FINANCE_SIGNALS.reduce((score, signal) => score + Number(signal.test(combined)), 0);
+    .join("\n"));
   const technology = TECHNOLOGY_SIGNALS.reduce((score, signal) => score + Number(signal.test(combined)), 0);
+  const financeText = technology && !CASHTAG.test(combined) ? withoutIncidentalFinancePhrases(combined) : combined;
+  const finance = FINANCE_SIGNALS.reduce((score, signal) => score + Number(signal.test(financeText)), 0);
   if (finance > 0 && technology > 0) return { category: "mixed", confidence: 0.9, reasons: ["deterministic finance and technology signals"] };
-  if (finance >= 2) return { category: "finance", confidence: 0.9, reasons: ["deterministic finance signals"] };
+  if (finance >= 2 || isEarningsWatchlist(financeText)) return { category: "finance", confidence: 0.9, reasons: ["deterministic finance signals"] };
   if (technology >= 1) return { category: "technology", confidence: 0.9, reasons: ["deterministic technology signals"] };
   return fallback(extract);
 }
