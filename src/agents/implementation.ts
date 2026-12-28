@@ -10,6 +10,7 @@ import {
 import { IMPLEMENTATION_SYSTEM_PROMPT } from "./prompts.js";
 import { parseJsonObjectFromModelText } from "./json.js";
 import { createMessageWithFallback } from "./anthropicClient.js";
+import { answerTool, checkRefusal, recoverFinalAnswer } from "./finalAnswer.js";
 import type { ExtractResult } from "../extract.js";
 import type { ResearchOutput } from "./research.js";
 
@@ -22,6 +23,8 @@ export function normalizeImplementationOutput(raw: Record<string, unknown>): Rec
   }
   return raw;
 }
+
+const ANSWER_TOOL = answerTool("submit_implementation", ImplementationOutputSchema);
 
 const TOOLS: Anthropic.Tool[] = [
   {
@@ -171,6 +174,7 @@ export async function runImplementation(
       messages,
     }, undefined, automaticGithub);
 
+    checkRefusal("Implementation", response.stop_reason);
     if (response.stop_reason === "tool_use" && !toolsExhausted) {
       toolRounds++;
       messages.push({ role: "assistant", content: response.content });
@@ -202,18 +206,13 @@ export async function runImplementation(
       .filter((b): b is Anthropic.TextBlock => b.type === "text")
       .map((b) => b.text)
       .join("\n");
-    const parsed = text ? tryParse(text) : null;
+    const parsed = response.stop_reason === "end_turn" && text ? tryParse(text) : null;
     if (parsed) return parsed;
 
-    // Never leave an assistant turn last: prefill is rejected on 4.6+ models.
-    // A tool_use turn over budget cannot be echoed without results, so keep only its text.
-    const echoed = response.content.filter((b) => b.type === "text");
-    messages.push({ role: "assistant", content: echoed.length ? echoed : [{ type: "text", text: "(no output)" }] });
-    messages.push({
-      role: "user",
-      content: response.stop_reason === "max_tokens"
-        ? "Your answer was cut off. Output ONLY the complete raw JSON object again, more concisely."
-        : "Your response was not valid JSON. Output ONLY the raw JSON object — no markdown, no code blocks, no explanation.",
+    return recoverFinalAnswer({
+      stage: "Implementation", client: client.messages, system: systemBlock, messages, answer: ANSWER_TOOL,
+      previousTools: toolRounds ? TOOLS : [], truncated: response.stop_reason === "max_tokens",
+      remaining: MAX_ITERATIONS - iteration - 1, validate: tryParse, automaticGithub,
     });
   }
 

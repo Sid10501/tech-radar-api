@@ -52,6 +52,46 @@ describe("classifySocialVideo", () => {
     expect(fallback).not.toHaveBeenCalled();
   });
 
+  it.each([
+    "Python script for stock footage and stock photos",
+    "GitHub tools. Share this with a developer!",
+    "Security software: engineer shares modern security tips",
+    "GitHub outreach software asks what you sell.",
+    "An API to buy or sell a product",
+    "Build a developer portfolio with TypeScript",
+  ])("keeps ordinary technology phrases out of StockBot: %s", async (caption) => {
+    const result = await classifySocialVideo({ ...baseExtract, caption }, "auto", vi.fn());
+    expect(result.category).toBe("technology");
+  });
+
+  it.each([
+    "buy shares of X",
+    "SK Telecom shares this week",
+    "Acme Corp stock",
+    "sell stock",
+    "$NVDA",
+    "$SHARE this post",
+    "$STOCK footage",
+    "$DESIGN portfolio",
+    "NYSE: SKM",
+    "dividend",
+    "price target",
+    "ETF portfolio",
+    "stock footage company earnings",
+  ])("keeps the finance signal alongside ordinary technology phrases: %s", async (signal) => {
+    const caption = "GitHub stock footage tools. Share this with a developer. " + signal;
+    const result = await classifySocialVideo({ ...baseExtract, caption }, "auto", vi.fn());
+    expect(result.category).toBe("mixed");
+  });
+
+  it("keeps standalone fallback and explicit finance intent independent of technology phrase filtering", async () => {
+    const fallback = vi.fn(async () => ({ category: "other" as const, confidence: 1, reasons: [] }));
+    const extract = { ...baseExtract, caption: "Share this with a developer" };
+    expect((await classifySocialVideo(extract, "auto", fallback)).category).toBe("other");
+    expect((await classifySocialVideo({ ...extract, title: "GitHub" }, "finance", fallback)).category).toBe("finance");
+    expect(fallback).toHaveBeenCalledOnce();
+  });
+
   it("classifies deterministic finance, technology, and mixed signals first", async () => {
     const fallback = vi.fn();
     await expect(classifySocialVideo({ ...baseExtract, transcript: "$NVDA earnings price target buy shares" }, "auto", fallback))
@@ -119,5 +159,31 @@ describe("router model output contract", () => {
       { type: "text", text: '{"category":"finance","confidence":1,"reasons":[]}' },
     ] });
     await expect(classifySocialVideo(baseExtract)).resolves.toMatchObject({ category: "needs_review", confidence: 0 });
+  });
+});
+
+it.each(["App.tsx Publish", "src/components/Button.tsx:42", "38C / $V / 8A work inside Windows apps"])("keeps programming and OCR shortcuts out of market signals: %s", async (example) => {
+  const extract = { ...baseExtract, caption: "GitHub developer tool", visual_text: example };
+  expect((await classifySocialVideo(extract, "auto", vi.fn())).category).toBe("technology");
+  for (const real of ["TSX: H", "$V", "NYSE: V", "ENB.TSX"]) {
+    expect((await classifySocialVideo({ ...extract, caption: "GitHub API " + real }, "auto", vi.fn())).category).toBe("mixed");
+  }
+});
+
+describe("routing without provider access", () => {
+  it.each([
+    ["Top three stocks to watch this Wednesday. Their earnings are due.", "finance"],
+    ["Google Antigravity skills for app testing", "technology"],
+    ["Antigravity skills for developers. Stocks to watch ahead of earnings", "mixed"],
+  ])("recognizes %s", async (caption, category) => {
+    const fallback = vi.fn(async () => ({ category: "needs_review" as const, confidence: 0, reasons: [] }));
+    expect((await classifySocialVideo({ ...baseExtract, caption }, "auto", fallback)).category).toBe(category);
+    expect(fallback).not.toHaveBeenCalled();
+  });
+  it("keeps unsupported claims on the fallback path", async () => {
+    const fallback = vi.fn(async () => ({ category: "other" as const, confidence: 1, reasons: [] }));
+    for (const caption of ["Watch the Antigravity film", "Stocks to watch", "How to edit stock footage and share earnings"]) {
+      expect((await classifySocialVideo({ ...baseExtract, caption }, "auto", fallback)).category).toBe("other");
+    }
   });
 });

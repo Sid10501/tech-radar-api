@@ -28,6 +28,7 @@ import { registerLabRoutes } from "./labRoutes.js";
 import {
   getAiMemoryDir,
   getFindingDetail,
+  ownerRecoveries,
   getPublicFindingDetail,
   listClusteredFindings,
   listFindings,
@@ -621,9 +622,17 @@ export function buildServer(dependencies: { callbackEvents?: EventReservationSto
     return detail;
   });
 
-  app.get("/api/findings", { preHandler: authMiddleware }, async () => {
+  app.get("/api/findings", { preHandler: authMiddleware }, async (request) => {
     await ensureAiMemoryCheckout();
-    return { findings: listClusteredFindings() };
+    const findings = listClusteredFindings();
+    if (isOwnerAuthorized(request)) {
+      const recovered = ownerRecoveries().map(detail => detail.finding);
+      if (recovered.length) {
+        findings.push(...recovered);
+        findings.sort((a, b) => (b.saved ?? "").localeCompare(a.saved ?? ""));
+      }
+    }
+    return { findings };
   });
 
   app.get("/api/audit", { preHandler: authMiddleware }, async (request, reply) => {
@@ -730,7 +739,8 @@ export function buildServer(dependencies: { callbackEvents?: EventReservationSto
     { preHandler: authMiddleware },
     async (request, reply) => {
       await ensureAiMemoryCheckout();
-      const detail = getFindingDetail(request.params.id);
+      const detail = getFindingDetail(request.params.id) ??
+        (isOwnerAuthorized(request) ? ownerRecoveries(undefined, request.params.id)[0] : undefined);
       if (!detail) return reply.code(404).send({ error: "Finding not found" });
       return detail;
     },

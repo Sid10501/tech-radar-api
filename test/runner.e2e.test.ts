@@ -281,21 +281,63 @@ describe("runPipeline()", () => {
     }
   });
 
-  it("records the failing research stage without exposing a raw error", async () => {
+  it.each([
+    { stage: "research", failure: "private material", summary: "research" },
+    { stage: "research", failure: "Research agent did not return valid JSON: private material", summary: "research agent did not produce a valid answer" },
+    { stage: "implementation", failure: "Implementation agent did not return valid JSON: private material", summary: "implementation agent did not produce a valid answer" },
+  ])("records the failing $stage stage without exposing a raw error", async ({ stage, failure, summary }) => {
     const url = "https://www.instagram.com/reel/failed-research/";
     const fixture = JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, "extract_youtube.json"), "utf8"));
     vi.doMock("../src/extract.js", () => ({ extract: async () => ({ ...fixture, url }) }));
     vi.doMock("../src/linkEnrichment.js", () => ({ enrichLinksFromExtract: async () => ({ confirmed: {}, candidates: [] }) }));
-    vi.doMock("../src/agents/research.js", () => ({ runResearch: async () => { throw new Error("private material"); } }));
+    vi.doMock("../src/agents/research.js", () => ({ runResearch: async () => {
+      if (stage === "research") throw new Error(failure);
+      return {};
+    } }));
+    vi.doMock("../src/agents/implementation.js", () => ({ runImplementation: async () => { throw new Error(failure); } }));
     const localDir = fs.mkdtempSync(path.join(os.tmpdir(), "runner-research-"));
     try {
       const { runPipeline, getRun } = await import("../src/runner.js");
       const { runId } = await runPipeline(url, { remoteUrl: bareDir, localDir, intent: "technology" });
-      expect(getRun(runId)?.error).toBe("Technology branch failed (research)");
-      expect(fs.readFileSync(path.join(localDir, "tech-radar/INBOX.md"), "utf8")).not.toContain("private material");
+      const expected = `Technology branch failed (${summary})`;
+      expect(getRun(runId)).toMatchObject({ status: "failed", error: expected });
+      const inbox = fs.readFileSync(path.join(localDir, "tech-radar/INBOX.md"), "utf8");
+      expect(inbox).toContain(expected);
+      expect(inbox).not.toContain("private material");
     } finally {
+      vi.doUnmock("../src/agents/implementation.js");
       vi.doUnmock("../src/linkEnrichment.js");
       vi.doUnmock("../src/agents/research.js");
+      fs.rmSync(localDir, { recursive: true, force: true });
+    }
+  });
+
+  it("retains the original technology failure when a retry reuses completed StockBot work", async () => {
+    const url = "https://www.instagram.com/reel/deduplicated-finance/";
+    const fixture = JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, "extract_youtube.json"), "utf8"));
+    let originRunId: string;
+    vi.doMock("../src/extract.js", () => ({ extract: async () => ({ ...fixture, url }) }));
+    vi.doMock("../src/linkEnrichment.js", () => ({ enrichLinksFromExtract: async () => ({ confirmed: {}, candidates: [] }) }));
+    vi.doMock("../src/stockbotClient.js", () => ({ StockBotClient: class {
+      async submitVideoEvidence() {
+        return { analysisId: "original-finance", status: "completed", deduplicated: true, originRunId };
+      }
+    } }));
+    const localDir = fs.mkdtempSync(path.join(os.tmpdir(), "runner-dedup-"));
+    try {
+      const { runPipeline, registerPipelineRun } = await import("../src/runner.js");
+      const original = registerPipelineRun("https://youtu.be/mixed-original", { intent: "auto" });
+      original.status = "partial";
+      original.financeHandoffCompleted = true;
+      original.downstreamAnalysisId = "original-finance";
+      original.classification = { category: "mixed", confidence: 1, reasons: [] };
+      original.processedBranches = ["finance"];
+      originRunId = original.id;
+      await runPipeline(url, { remoteUrl: bareDir, localDir, intent: "finance" });
+      expect(original).toMatchObject({ status: "partial", downstreamStatus: "completed" });
+    } finally {
+      vi.doUnmock("../src/linkEnrichment.js");
+      vi.doUnmock("../src/stockbotClient.js");
       fs.rmSync(localDir, { recursive: true, force: true });
     }
   });
