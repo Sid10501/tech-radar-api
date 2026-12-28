@@ -101,7 +101,22 @@ export function captionLinkForClaim(statement: string, links: CaptionRepoLink[])
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+// A model can select an observed reference but cannot manufacture a docs URL,
+// publish a signed download link, or claim a guessed package as a source.
+function observedLink(value: string | null, candidates: string[], kind: 'docs' | 'npm'): string | null {
+  if (!value || !candidates.includes(value) || !/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(?:[\/#]|$)/i.test(value)
+      || /[\s<>\\()\[\]`?]|%[0-9a-f]{2}/i.test(value)) return null;
+  if (kind === 'npm' && !/^https:\/\/(?:www\.)?npmjs\.com\/package\/(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+\/?$/i.test(value)) return null;
+  try {
+    const url = new URL(value);
+    if (url.hash.includes('=') || /\.(?:internal|local|localhost|test|invalid|example|lan)$/i.test(url.hostname)) return null;
+    return value;
+  } catch { return null; }
+}
+
 export interface GroundingContext {
+  docsUrls?: string[];
+  npmUrls?: string[];
   captionLinks?: CaptionRepoLink[];
   prior: PriorIdentity[];
   sourceRepo: string | null;
@@ -136,7 +151,11 @@ export function finalizeResearch(output: ResearchOutput, context: GroundingConte
     return { ...claim, status: verified ? 'source_verified' as const : 'reported' as const, evidence_ids: ids };
   });
   return ResearchOutputSchema.parse({ ...output,
-    links: { ...output.links, github: repo ? `https://github.com/${repo}` : null },
+    links: {
+      github: repo ? `https://github.com/${repo}` : null,
+      docs: observedLink(output.links.docs, context.docsUrls ?? [], 'docs'),
+      npm: observedLink(output.links.npm, context.npmUrls ?? [], 'npm'),
+    },
     identity: { status: repo ? 'resolved' : 'unresolved', repo, basis: context.sourceRepo || selectedCandidate ? 'source_reported' : archiveRepo ? 'archive_reported' : 'unresolved', finding_ids: context.prior.filter(item => item.repo.toLowerCase() === repo?.toLowerCase()).map(item => item.finding_id) },
     evidence, claims, grounding_warnings: (context.warnings ?? []).slice(0, 12), kickstarter_kind: 'pseudocode',
     viability_signals: repo && context.metrics?.repo.toLowerCase() === repo.toLowerCase() ? context.metrics.signals : { github_stars: null, open_issues: null, last_pushed: null, license: null, archived: null },

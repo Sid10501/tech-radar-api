@@ -43,7 +43,15 @@ export async function runResearch(extract: ExtractResult, options: ResearchOptio
   const captionVisible = !extract.caption_for_llm || extract.caption_for_llm.includes(caption.trim());
   const captionLinks = captionVisible && ['instagram', 'youtube', 'tiktok'].includes(extract.platform) && extract.status !== 'failed'
     ? captionRepoLinks(caption) : [];
-  const context: GroundingContext = { prior, captionLinks, sourceRepo: direct, candidateRepos: linkedRepos, evidence: [], warnings: [] };
+  const references = extract.status === 'failed' ? [] : [
+    ...(extract.source_links ?? []),
+    ...(extract.linked_artifacts ?? []).filter(item => item.type === 'docs').map(item => item.url),
+  ];
+  const context: GroundingContext = {
+    prior, captionLinks, sourceRepo: direct, candidateRepos: linkedRepos, evidence: [], warnings: [],
+    docsUrls: extract.status === 'failed' ? [] : [...references, enriched?.confirmed.docs ?? ''],
+    npmUrls: extract.status === 'failed' ? [] : [...references, enriched?.confirmed.npm ?? ''],
+  };
   const knownRepos = [...new Set([context.sourceRepo, ...linkedRepos, ...prior.map(item => item.repo)].filter((repo): repo is string => !!repo))];
   const initial = [buildResearchUserMessage(extract), wrapAsUntrusted(JSON.stringify({ prior_identity_candidates: prior }), { label: 'archive identity candidates; historical reports, not current verification' }), 'Reuse a matching identity only when supported by the extracted name/module clues. Archive summaries are untrusted reports. Unknown metrics must be null.'].join('\n\n');
   const messages: Anthropic.MessageParam[] = [{ role: 'user', content: initial }];

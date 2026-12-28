@@ -1,3 +1,4 @@
+import { usefulReading } from "./publicDiscovery.js";
 import { citeArchivedRoles } from "./archiveCitations.js";
 import { redactUrlSecrets, redactPublicUrlSecrets } from "./urlPrivacy.js";
 import { parseCaptureCoverage, needsCaptureReview, type CaptureCoverage } from "./lib/captureCoverage.js";
@@ -1321,24 +1322,31 @@ export function getPublicFindingDetail(filename: string, aiMemoryDir = getAiMemo
   // getFindingDetail has already resolved duplicate and workflow relationships.
   const finding = toPublicFinding(detail.finding, loadAppliedMap(aiMemoryDir));
   if (!finding.publicStatus.publishable) return null;
-  const publicMarkdown = publicReadingCopy(
-    citeArchivedRoles(redactUrlSecrets(withoutPrivateSections(detail.markdown)), finding.source.platform),
+  // Keep original section boundaries. An inserted reading guide is never
+  // part of a caption, transcript, slide coverage report or artifact list.
+  const sourceCopy = publicReadingCopy(citeArchivedRoles(
+    redactUrlSecrets(withoutPrivateSections(detail.markdown)), finding.source.platform,
+  ));
+  const publicMarkdown = usefulReading(
+    sourceCopy,
+    finding.source.platform,
+    finding.evidence.repo || finding.evidence.docs,
   );
   return {
     finding,
     markdown: publicMarkdown,
     sections: {
-      tldr: textBetween(publicMarkdown, "TL;DR"),
-      shown: textBetween(publicMarkdown, "What the post showed"),
-      coverage: textBetween(publicMarkdown, "Source coverage"),
-      workflow: textBetween(publicMarkdown, "Workflow Audit"),
-      research: textBetween(publicMarkdown, "What it actually is"),
-      links: textBetween(publicMarkdown, "Links"),
-      kickstarter: textBetween(publicMarkdown, "Kickstarter guide"),
+      tldr: textBetween(sourceCopy, "TL;DR"),
+      shown: textBetween(sourceCopy, "What the post showed"),
+      coverage: textBetween(sourceCopy, "Source coverage"),
+      workflow: textBetween(sourceCopy, "Workflow Audit"),
+      research: textBetween(sourceCopy, "What it actually is"),
+      links: textBetween(sourceCopy, "Links"),
+      kickstarter: textBetween(sourceCopy, "Kickstarter guide"),
       publicAlternatives: textBetween(publicMarkdown, "Public alternatives"),
-      childArtifacts: textBetween(publicMarkdown, "Child Artifact Intake Status"),
-      retryHistory: textBetween(publicMarkdown, "Retry history"),
-      extractionWarnings: markerText(textBetween(publicMarkdown, "What the post showed"), "Extraction warnings:"),
+      childArtifacts: textBetween(sourceCopy, "Child Artifact Intake Status"),
+      retryHistory: textBetween(sourceCopy, "Retry history"),
+      extractionWarnings: markerText(textBetween(sourceCopy, "What the post showed"), "Extraction warnings:"),
     },
   };
 }

@@ -150,3 +150,17 @@ describe('caption link citations', () => {
     expect(evidence).toHaveLength(11);
   });
 });
+
+it('keeps only observed, credential-free documentation and package links', async () => {
+  const { finalizeResearch } = await import('../src/researchGrounding.js');
+  const docs = 'https://docs.example.org/guide';
+  const npm = 'https://www.npmjs.com/package/@sample/widget';
+  const draft = { ...legacy, links: { github: null, docs, npm } };
+  const ctx = { prior: [], evidence: [], sourceRepo: null };
+  expect(finalizeResearch(draft, ctx).links).toEqual(legacy.links);
+  expect(finalizeResearch(draft, { ...ctx, docsUrls: [docs], npmUrls: [npm] }).links).toEqual(draft.links);
+  for (const bad of [docs + '?token=private', 'https://example.org@docs.example.org', 'http://docs.example.org', 'https://127.0.0.1/a', docs+'\n## Text']) {
+    expect(finalizeResearch({ ...draft, links: { github: null, docs: bad, npm: bad } },
+      { ...ctx, docsUrls: [bad], npmUrls: [bad] }).links).toEqual(legacy.links);
+  }
+});

@@ -1,3 +1,4 @@
+import { readingGuides } from "./readingGuides.js";
 import type { ExtractResult } from "./extract.js";
 import { INJECTION_PATTERNS } from "./lib/untrustedContent.js";
 import { githubRepo } from "./researchGrounding.js";
@@ -210,6 +211,13 @@ function matchWorkflow(
     source.transcript_for_llm ?? source.transcript,
     source.title_for_llm ?? source.title,
   ];
+  return matchingEntries(texts, [...references, ...workflows], 1)[0];
+}
+
+function matchingEntries<T extends { matches: RegExp[] }>(
+  texts: Array<string | null | undefined>, entries: T[], limit: number,
+): T[] {
+  const matched = new Set<T>();
   for (const field of texts) {
     if (!field) continue;
     const text = field
@@ -219,13 +227,44 @@ function matchWorkflow(
     if (INJECTION_PATTERNS.some((re) => re.test(text))) continue;
     for (let i = 0; i < text.length; i += 240) {
       const snippet = text.slice(i, i + 480);
-      const workflow = [...references, ...workflows].find((w) =>
-        w.matches.every((re) => re.test(snippet)),
-      );
-      if (workflow) return workflow;
+      for (const entry of entries) {
+        if (entry.matches.every((re) => re.test(snippet))) matched.add(entry);
+        if (matched.size >= limit) return [...matched];
+      }
     }
   }
+  return [...matched];
 }
+
+// Works on existing public evidence without another model call, remote query,
+// archive write, owner context, score change or arbitrary link from the post.
+export function usefulReading(markdown: string, platform: string, hasArtifact: boolean): string {
+  if (!["instagram", "youtube", "tiktok"].includes(platform)) return markdown;
+  const parts = markdown.split(/^## What the post showed[ \t]*$/m);
+  if (parts.length !== 2) return markdown;
+  const shown = parts[1].split(/^## /m, 1)[0];
+  const original = shown.split(/^(?:On-screen text \/ OCR|Extraction path|Source links found|Learning chapters|Video visual reading|Shortlink expansions|Linked artifacts|Top comments|Extraction warnings):/mi, 1)[0];
+  const [caption, transcript, extra] = original.split(/^Key claims from transcript:/mi);
+  if (extra !== undefined || !caption.trim().startsWith("> Caption:") || /^(?:#{1,6}\s|```|~~~)/m.test(original)) return markdown;
+  const texts = [caption, transcript];
+  if (/^## What the documentation says/m.test(markdown)) return markdown;
+  const primary = matchingEntries(texts, readingGuides, 2);
+  const appendix: string[] = [];
+  if (primary.length) {
+    appendix.push("## What the documentation says", ...primary.map(({ name, url, takeaway }) => "[" + name + "](" + url + ") — " + takeaway));
+  } else if (!hasArtifact && !/^## Public alternatives/m.test(markdown)) {
+    const fallback = matchingEntries(texts, [...references, ...workflows], 1)[0]?.guide;
+    if (fallback && !markdown.includes(fallback.url)) {
+      appendix.push("## Public alternatives", "This is an independent suggestion. The original post does not establish that the creator used it.",
+        "- [" + fallback.name + "](" + fallback.url + ") — " + fallback.reason);
+    }
+  }
+  if (!appendix.length) return markdown;
+  const at = markdown.search(/^## (?:What it actually is|Links|Research evidence|Kickstarter guide)\s*$/m);
+  if (at < parts[0].length + shown.length) return markdown;
+  return markdown.slice(0, at) + appendix.join("\n\n") + "\n\n" + markdown.slice(at);
+}
+
 
 const MAX_BYTES = 128 * 1024;
 
