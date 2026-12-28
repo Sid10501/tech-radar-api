@@ -77,12 +77,12 @@ export async function createMessageWithFallback(
   client: MessageCreator,
   params: Omit<Anthropic.MessageCreateParamsNonStreaming, "model">,
   onFallback?: (info: { from: string; to: string; reason: string }) => void,
-  automaticGithub = false,
+  automaticGithub: boolean | "recovery" = false,
 ): Promise<CreateResult> {
   const create = (model:string) => {
     const request = { ...params, model, stream:false as const };
     if (!automaticGithub) return client.create(request);
-    currentBudget().reserveClaude("github", model, request);
+    currentBudget().reserveClaude(automaticGithub === "recovery" ? "recovery" : "github", model, request);
     return client.create(request, {maxRetries:0});
   };
   const primary = primaryModel();

@@ -466,6 +466,8 @@ Open a finding and choose **Copy build prompt**. Paste it into your coding assis
 
 Use the unlocked **Recovery queue** filter to review incomplete captures across the archive. The review shows the recorded evidence channels and slide measurements when available. New reports retain up to 16,000 characters per long transcript and aggregate OCR channel in the owner view. Public finding detail continues to use excerpts. A listed slide with text can still contain OCR errors; use its source link to verify exact tool names.
 
+When a failed intake has a matching note in `tech-radar/private-recoveries/`, the owner queue shows the failure alongside its saved caption and numbered slide readings, even when the run produced no finding. **Retry research only** sends the saved evidence to the configured research model and records the result privately on the Lab volume. The retry uses the monthly automation budget. It leaves the intake status, public findings and feeds unchanged.
+
 
 ### Video visual reading
 

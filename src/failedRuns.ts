@@ -31,16 +31,18 @@ export function classifyFailure(error: string): FailureReason {
  * URLs whose most recent INBOX row is `failed`. Rows are not strictly ordered in the file,
  * so the latest row is chosen by date, with later file position breaking ties.
  */
-export function stillFailingFromInbox(content: string): StillFailingRow[] {
+export function stillFailingFromInbox(content: string, sourceKey: (url: string) => string | undefined = url => url): StillFailingRow[] {
   const latest = new Map<string, { date: string; index: number; status: string; error: string }>();
   content.split("\n").forEach((line, index) => {
     if (!/^\|\s*\d{4}-\d{2}-\d{2}\s*\|/.test(line)) return;
     const cols = line.split("|").slice(1, -1).map((c) => c.trim());
     const [date, url, status, , error = ""] = cols;
     if (!url || !status) return;
-    const previous = latest.get(url);
+    const key = sourceKey(url);
+    if (!key) return;
+    const previous = latest.get(key);
     if (!previous || date > previous.date || (date === previous.date && index > previous.index)) {
-      latest.set(url, { date, index, status, error });
+      latest.set(key, { date, index, status, error });
     }
   });
   return [...latest.entries()]
