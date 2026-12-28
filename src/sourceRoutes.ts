@@ -3,7 +3,7 @@ import { currentBudget } from "./automationBudget.js";
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { SourceInbox, NewsletterBatch } from "./sourceInbox.js";
+import { SourceInbox, NewsletterBatch, MailCheck } from "./sourceInbox.js";
 import { sendSourceDigest } from "./sourceDigest.js";
 
 function matches(header: string | undefined, token: string) {
@@ -45,6 +45,23 @@ export function registerSourceRoutes(
     },
   );
 
+  app.post("/api/intake/newsletters/check", {
+    bodyLimit: 512,
+    onRequest: async (req, reply) => {
+      if (!matches(req.headers.authorization, inbox.config.bridge))
+        return reply.code(401).send({ error: "Unauthorized" });
+    },
+  }, async (req, reply) => {
+    const check = MailCheck.safeParse(req.body);
+    if (!check.success) return reply.code(400).send({ error: "Invalid check." });
+    try {
+      inbox.recordMailCheck(check.data);
+      return reply.code(202).send({ received: true });
+    } catch {
+      return reply.code(503).send({ error: "Could not save check." });
+    }
+  });
+
   const owner = {
     onRequest: async (
       req: FastifyRequest,
@@ -58,6 +75,7 @@ export function registerSourceRoutes(
   };
   app.get("/api/lab/inbox", owner, async (_req, reply) => {
     try {
+      reply.header("Cache-Control", "private, no-store");
       const preview = inbox.preview();
       const groups = preview.groups.map(group => ({
         ...group,

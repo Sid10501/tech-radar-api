@@ -65,3 +65,11 @@ The owner inbox shows USD reserves for the current UTC month. Set `AUTOMATION_MO
 Each X request reserves 25 cents for a single page of up to ten posts and ten authors. Each Claude request reserves at least 25 cents, with a larger hold for long requests. The planner and automatic GitHub agents accept Sonnet 4.6 and Haiku 4.5 only. Each fallback requires its own reservation. Failed calls retain the reservation. If a provider changes rates, review the bounds before enabling it. These are conservative estimates rather than invoice data. Keep provider-side limits enabled and disable automatic credit purchases.
 
 Check [X read rates](https://docs.x.com/x-api/getting-started/pricing) and [Claude rates](https://platform.claude.com/docs/en/about-claude/pricing) before changing models or page sizes.
+
+## Scheduled Gmail connector
+
+The private automation runs a copy of `integrations/newsletters/sync.py` with Python 3.11+ in a persistent workspace. Provision only the dedicated intake credential in `/workspace/.private-radar/newsletter` (private directory mode 0700, file mode 0600). Keep this directory outside Git and all served roots. Reprovision it if the workspace is replaced or the credential rotates. No Railway session or owner token is needed at runtime. Supply JSON through stdin. Both the helper and the server enforce sender restrictions. Requests retry transient failures and refuse redirects.
+
+After a complete search and acknowledgment of every batch, submit a separate completion record per account, for example `{"mailbox":"personal","submitted":0}` on an empty day. Never send a completion record after a partial search or a failed write. Each receipt replaces only that mailbox’s last check. The server records its own time. Submitted counts include duplicates and may include items the server filtered. The bridge cannot read the inbox or infer whether an issue already exists.
+
+Open **Research inbox → Sources & budget** to see the latest checks. A check older than 36 hours shows as overdue. If a check is missing, inspect the automation run and retry the same two-day search. Do not widen the sender list.

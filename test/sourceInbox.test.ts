@@ -434,3 +434,30 @@ it("checks only explicit public topics on startup and hourly across day changes,
     vi.useRealTimers();
   }
 });
+
+it("saves empty and repeated mailbox checks privately without exposing stored issues to the bridge", async () => {
+  const app = buildServer({ sourceInbox: fresh() });
+  const check = (token: string, payload: object) => app.inject({
+    method: "POST", url: "/api/intake/newsletters/check",
+    headers: { authorization: "Bearer " + token }, payload,
+  });
+  const empty = { mailbox: "personal", submitted: 0 };
+  try {
+    expect((await check(owner, empty)).statusCode).toBe(401);
+    for(const p of [{ ...empty, text: "private" }, { ...empty, submitted: -1 }, { ...empty, mailbox: "other" }])
+      expect((await check(bridge, p)).statusCode).toBe(400);
+    for (const p of [empty, empty, { mailbox: "professional", submitted: 3 }]) {
+      const reply = await check(bridge, p);
+      expect(reply.statusCode).toBe(202);
+      expect(reply.json()).toEqual({ received: true });
+    }
+    fresh().prune();
+    const view = await app.inject({url: "/api/lab/inbox", headers:{authorization: "Bearer "+owner}});
+    expect(view.json().mailChecks).toEqual({
+      personal: {date: new Date(t).toISOString(), submitted: 0},
+      professional: {date: new Date(t).toISOString(), submitted: 3},
+    });
+    expect(view.json().total).toBe(0);
+    expect(view.headers["cache-control"]).toContain("no-store");
+  } finally { await app.close(); }
+});

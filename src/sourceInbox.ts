@@ -177,7 +177,19 @@ const Entry = z
   })
   .refine(paired);
 type Entry = z.infer<typeof Entry>;
+export const MailCheck = z.object({
+  mailbox: z.enum(["personal", "professional"]),
+  submitted: z.number().int().min(0).max(10000),
+}).strict();
+const CheckReceipt = z.object({
+  date: z.string().datetime(),
+  submitted: MailCheck.shape.submitted,
+});
 const State = z.object({
+  mailChecks: z.object({
+    personal: CheckReceipt.optional(),
+    professional: CheckReceipt.optional(),
+  }).optional(),
   entries: z.array(Entry),
   ignored: z.array(z.object({ id: z.string(), until: z.number() })),
   last: z
@@ -339,6 +351,15 @@ export class SourceInbox {
     return this.merge(this.read(), rows);
   }
 
+  // The bridge reports completed searches, even on days with no issues.
+  // Server time prevents clients from masking a stopped schedule with a future date.
+  recordMailCheck({ mailbox, submitted }: z.infer<typeof MailCheck>) {
+    const state = this.read();
+    state.mailChecks ??= {};
+    state.mailChecks[mailbox] = { date: new Date(this.clock()).toISOString(), submitted };
+    this.write(state);
+  }
+
   dismiss(ids: string[]) {
     const state = this.read();
     state.entries = state.entries.filter((item) => {
@@ -367,6 +388,7 @@ export class SourceInbox {
       groups: brief(state.entries),
       total: state.entries.length,
       mailEnabled: !!bridge,
+      mailChecks: state.mailChecks ?? {},
       senderCount: bridge ? new Set(this.config.senders).size : 0,
       x: {
         enabled: !!xToken,

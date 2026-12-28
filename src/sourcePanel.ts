@@ -13,6 +13,7 @@ export const SOURCE_PANEL = String.raw`
         <h2>Sources</h2>
         <strong>Newsletters</strong>
         <p id="mailState"></p>
+        <div id="mailChecks"></div>
         <strong>X research</strong>
         <p id="xState"></p>
         <form id="xForm" hidden>
@@ -159,6 +160,18 @@ async function showSources(){
     el('sourceBudget').textContent=dollars(b.reserved)+' of '+dollars(b.limit)+' USD reserved for '+b.month+' (UTC).';
     const issues=data.groups.flatMap(g=>g.items).filter(i=>i.kind==='email').sort((a,b)=>b.date.localeCompare(a.date));
     el('mailState').textContent=data.mailEnabled?'Accepting previews from '+data.senderCount+' approved '+(data.senderCount===1?'address.':'addresses.')+(issues.length?' Latest issue dated '+issues[0].date.slice(0,10)+'.':' No recent issues.'):'Off. Configure approved senders and the intake token.';
+    const checks=el('mailChecks');
+    checks.replaceChildren();
+    if(data.mailEnabled) for(const name of ['personal','professional']){
+      const row=document.createElement('p');
+      const check=data.mailChecks?.[name];
+      const overdue=check && Date.now()-Date.parse(check.date)>36*3600_000;
+      const label=name==='personal'?'Personal':'Professional';
+      row.textContent=label+' · '+(!check?'Waiting for first check':
+        (overdue?'Overdue · last checked ':'Checked ')+new Date(check.date).toLocaleString()+
+        ' · '+(check.submitted?check.submitted+' submitted, including repeats':'No eligible issues'));
+      checks.appendChild(row);
+    }
     const state=x.daily?'One topic per day · '+x.topics.join(', '):'Manual search';
     const last=x.last?' Last request · '+x.last.date+' · '+x.last.topic+' · '+x.last.status+(x.last.status==='complete'?' ('+x.last.count+' matches)':'')+'.':'';
     el('xState').textContent=x.enabled?state+(x.handles.length?' · '+x.handles.join(', '):'')+'.'+last+(x.used?' Next slot at midnight UTC.':''):'Waiting for X access. The daily search needs a bearer token in Railway.';
