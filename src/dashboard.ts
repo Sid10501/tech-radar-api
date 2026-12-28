@@ -1078,7 +1078,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     const buildFindingPrompt = ${buildFindingPrompt.toString()};
     const dashboardReasonKey = ${dashboardReasonKey.toString()};
     const dedupeDashboardReasons = ${dedupeDashboardReasons.toString()};
-    const state = { findings: [], selectedId: null, detail: null, query: "", filter: "all", privateUnlocked: false, requestSeq: 0, loading: true, detailCache: new Map(), audit: null, recovery: new Map(), auditSeq: 0, filterCounts: {}, mobileDetailOpen: false, secondaryFiltersOpen: false, view: "findings", releaseNotes: [], releaseNotesLoading: false, releaseNotesRequestSeq: 0 };
+    const state = { findings: [], selectedId: null, detail: null, query: "", filter: "all", privateUnlocked: false, requestSeq: 0, loading: true, detailCache: new Map(), audit: null, recovery: new Map(), savedRecoveries: [], auditSeq: 0, filterCounts: {}, mobileDetailOpen: false, secondaryFiltersOpen: false, view: "findings", releaseNotes: [], releaseNotesLoading: false, releaseNotesRequestSeq: 0 };
     const token = new URLSearchParams(location.search).get("token") || "";
     state.privateUnlocked = Boolean(token);
     const $ = (id) => document.getElementById(id);
@@ -1542,6 +1542,9 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       });
       renderBatchHealth();
       $("count").textContent = state.loading ? "Loading" : visibleFindings().length + " of " + state.findings.length;
+      if (!state.loading && state.privateUnlocked && state.filter === "recovery" && state.savedRecoveries.length) {
+        $("count").textContent = visibleFindings().length + " findings · " + state.savedRecoveries.length + " saved recoveries";
+      }
       const modeLabel = state.privateUnlocked ? "Sid view" : "Public view";
       $("mode-note-wide").textContent = modeLabel;
       $("mode-note-compact").textContent = modeLabel;
@@ -1565,6 +1568,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       if (requestId !== state.auditSeq || owner !== state.privateUnlocked) return;
       state.audit = body?.audit || null;
       state.filterCounts = body?.filters || {};
+      state.savedRecoveries = owner ? body?.savedRecoveries || [] : [];
       state.recovery = new Map((owner ? body?.recovery || [] : []).map(row => [row.id, row]));
     }
 
@@ -1586,6 +1590,61 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
       ].join("\\n\\n"));
     }
 
+    function savedRecoveryCards() {
+      if (!state.privateUnlocked || state.filter !== "recovery") return "";
+      return state.savedRecoveries.map(row =>
+        '<details class="panel" data-saved-recovery="' + escapeHtml(row.id) + '"><summary class="panel-head">' +
+        escapeHtml(row.title) + '</summary><div class="panel-body"><p>Failed run · ' + escapeHtml(row.failureDate) +
+        '</p><p>' + escapeHtml(row.failure || "Failure reason unavailable") + '</p><p>' + escapeHtml(row.sourceUrl) +
+        '</p><p>' + escapeHtml(row.caption) + '</p><strong>Saved slide readings</strong><ol>' +
+        row.slides.map(slide => '<li value="' + escapeHtml(slide.index) + '"><strong>' + escapeHtml(slide.topic) +
+          '</strong><p style="white-space:pre-wrap">' + escapeHtml(slide.text) + '</p></li>').join("") +
+        '</ol><div data-private-result role="status" style="white-space:pre-wrap"></div>' +
+        '<button class="button" data-check-result>Check result</button> ' +
+        '<button class="button" data-retry-research disabled>Run private research</button></div></details>').join("");
+    }
+
+    function bindSavedRecovery(card, row) {
+      const result = card.querySelector("[data-private-result]");
+      const retry = card.querySelector("[data-retry-research]");
+      const check = card.querySelector("[data-check-result]");
+      const path = "/api/recoveries/" + encodeURIComponent(row.id) + "/research";
+      let busy = false;
+      let loaded = false;
+      let actionId;
+      async function request(start) {
+        if (busy || !state.privateUnlocked) return;
+        busy = true;
+        retry.disabled = check.disabled = true;
+        result.textContent = start ? "Running private research…" : "Loading private result…";
+        try {
+          const options = { credentials: "same-origin", headers: requestHeaders() };
+          if (start) {
+            actionId ||= crypto.randomUUID();
+            Object.assign(options, { method: "POST", headers: { ...options.headers, "Content-Type": "application/json" },
+              body: JSON.stringify({ actionId, evidenceHash: row.evidenceHash }) });
+          }
+          const response = await fetch(path, options);
+          const body = await response.json();
+          if (!response.ok) throw new Error(body.error || "Private research request failed (" + response.status + ").");
+          const attempt = body.attempt;
+          loaded = true;
+          result.textContent = attempt ? [attempt.evidenceHash !== row.evidenceHash ? "From an earlier version of the saved slides." : "",
+            "Private research " + attempt.status, attempt.result, attempt.error].filter(Boolean).join("\\n\\n") : "No private research result yet.";
+          retry.disabled = attempt?.status === "running";
+          if (attempt) actionId = undefined;
+        } catch (error) {
+          result.textContent = error.message + " Check the result before retrying.";
+        } finally {
+          busy = false;
+          check.disabled = false;
+        }
+      }
+      card.addEventListener("toggle", () => { if (card.open && !loaded) request(false); });
+      check.addEventListener("click", () => request(false));
+      retry.addEventListener("click", () => request(true));
+    }
+
     function projectName(f) {
       return f.targetProject && !["none", "unknown"].includes(f.targetProject) ? f.targetProject : "";
     }
@@ -1598,12 +1657,13 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
         return;
       }
       const findings = selectFirstVisibleIfNeeded();
-      if (!findings.length) {
+      const savedCards = savedRecoveryCards();
+      if (!findings.length && !savedCards) {
         list.innerHTML = '<div class="empty">' + emptyListMessage() + '</div>';
         renderDetail();
         return;
       }
-      list.innerHTML = findings.map((f) => \`
+      list.innerHTML = savedCards + findings.map((f) => \`
         <button class="item \${f.id === state.selectedId ? "selected" : ""}" data-id="\${escapeHtml(f.id)}" data-mobile-primary="finding" aria-current="\${f.id === state.selectedId}">
           <div class="item-top">
             <div class="item-title">\${escapeHtml(f.displayTitle || f.title)}</div>
@@ -1612,6 +1672,10 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
           <div class="item-meta">\${escapeHtml(f.saved || "unsaved")} · \${escapeHtml(f.source.platform)}\${state.privateUnlocked && projectName(f) ? " · " + escapeHtml(projectName(f)) : ""}</div>
           <div class="item-evidence">\${evidenceChips(f)}\${qualityReasonChips(f)}</div>
         </button>\`).join("");
+      list.querySelectorAll("[data-saved-recovery]").forEach(card => {
+        const row = state.savedRecoveries.find(row => row.id === card.dataset.savedRecovery);
+        if (row) bindSavedRecovery(card, row);
+      });
       list.querySelectorAll(".item").forEach((button) => button.addEventListener("click", () => selectFinding(button.dataset.id, { openDetail: true, historyMode: "push" })));
     }
 
