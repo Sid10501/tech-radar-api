@@ -1583,7 +1583,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
     function recoveryPanel(finding) {
       const row = state.privateUnlocked && state.recovery.get(finding.id);
       if (!row) return "";
-      return sectionPanel("Recovery review", [row.reason + ". " + row.nextAction,
+      return sectionPanel("Recovery review", [(row.label || row.reason) + ". " + row.nextAction,
         "Current slide OCR: " + row.currentSlides,
         "Previous slide OCR: " + row.previousSlides,
         "Current capture signals: " + (row.capturedSignals.join(", ") || "none recorded") + ". Historical per-channel counts are unavailable."
@@ -1670,7 +1670,7 @@ export const DASHBOARD_HTML = (runs: Run[]) => `<!DOCTYPE html>
             <div class="pill \${f.quality.level}">\${f.quality.level}</div>
           </div>
           <div class="item-meta">\${escapeHtml(f.saved || "unsaved")} · \${escapeHtml(f.source.platform)}\${state.privateUnlocked && projectName(f) ? " · " + escapeHtml(projectName(f)) : ""}</div>
-          <div class="item-evidence">\${evidenceChips(f)}\${qualityReasonChips(f)}</div>
+          <div class="item-evidence">\${state.privateUnlocked && state.filter === "recovery" ? escapeHtml(state.recovery.get(f.id)?.label || "") + " " : ""}\${evidenceChips(f)}\${qualityReasonChips(f)}</div>
         </button>\`).join("");
       list.querySelectorAll("[data-saved-recovery]").forEach(card => {
         const row = state.savedRecoveries.find(row => row.id === card.dataset.savedRecovery);

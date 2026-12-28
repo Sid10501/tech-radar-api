@@ -1,3 +1,4 @@
+import { applyRecoveryAssessments } from "./recoveryAssessments.js";
 import { registerRecoveryResearch } from "./recoveryResearchRoutes.js";
 import { RecoveryResearchStore } from "./recoveryResearch.js";
 import { registerRadarFonts } from "./radarFonts.js";
@@ -631,7 +632,7 @@ export function buildServer(dependencies: { callbackEvents?: EventReservationSto
     const filters = filterCounts(findings);
     const audit = auditFindings(findings);
     if (!isOwnerAuthorized(request)) return { audit, filters };
-    const recovery = recoveryQueue(findings, labStore.read().reviews);
+    const recovery = applyRecoveryAssessments(getAiMemoryDir(), recoveryQueue(findings, labStore.read().reviews));
     const savedRecoveries = listSavedRecoveries(getAiMemoryDir());
     reply.header("Cache-Control", NO_STORE_CACHE_CONTROL);
     return { audit, filters: { ...filters, recovery: recovery.length + savedRecoveries.length }, recovery, savedRecoveries };
